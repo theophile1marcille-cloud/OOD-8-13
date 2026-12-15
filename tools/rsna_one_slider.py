@@ -51,8 +51,10 @@ LEFT_END = TX_X + TX_W
 HERO_BOX = (7.05, 0.62, 5.85, 4.25)    # zone max de la machine (x, y, w, h)
 PANEL = (6.78, 3.42, 3.78, 2.56)       # panneau de verre (x, y, w, h)
 
-KEY_BAND = (0.6, 6.22, 12.133, 0.74)   # bande de verre des messages clés (x, y, w, h)
-FOOT_Y = 7.06
+KEY_Y = 6.2                   # bande éditoriale des messages clés
+# colonnes calées sur la grille : produits 1 et 2 sous la colonne gauche, nouveauté sous son panneau
+KEY_COLS = [(0.6, 2.75), (3.55, 2.75), (6.78, 12.733 - 6.78)]
+FOOT_Y = 7.13
 
 # Textes réels (confidentiels) : livrables/rsna_contenu.json, jamais versionné.
 DEFAULT_CONTENT = {
@@ -206,11 +208,11 @@ def bar(slide, x, y, w=0.32, h=0.035, name="Trait bleu"):
     return s
 
 
-def hairline(slide, x, y, w, color="FFFFFF", name="Filet", alpha=0.28):
+def hairline(slide, x, y, w, color="FFFFFF", name="Filet", alpha=0.28, weight=0.75):
     from pptx.enum.shapes import MSO_CONNECTOR
     c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x), Inches(y), Inches(x + w), Inches(y))
     c.name = name
-    c.line.width = Pt(0.75)
+    c.line.width = Pt(weight)
     c.line.color.rgb = RGBColor.from_string(color)
     etree.SubElement(c.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", str(int(alpha * 100000)))
     etree.SubElement(c._element.spPr, qn("a:effectLst"))
@@ -299,7 +301,6 @@ def build(photos: Path, out: Path, font: str, content: dict):
         bg_png = render_background(work, shadows)
         bg_jpg = bg_to_jpeg(bg_png, work / "bg.jpg")
         blur = frosted_crop(bg_png, ims[2], rects[2], PANEL, work / "frost.png")
-        key_blur = frosted_crop(bg_png, ims[2], rects[2], KEY_BAND, work / "frost_key.png")
         files = []
         for i, im in enumerate(ims):
             f = work / f"p{i + 1}.png"
@@ -344,30 +345,17 @@ def build(photos: Path, out: Path, font: str, content: dict):
         T.line(ix, py_ + 0.84, iw, 0.22, "Le bénéfice principal, en une ligne", 10.5, BODY, name="P3 – Accroche")
         T.benefits(ix, py_ + 1.12, iw, 7, 9.5, 12.2, "P3 – Avantages")
 
-        # ---------------- messages clés regroupés : une bande de verre, 3 segments
-        bx, by, bw, bh = KEY_BAND
-        glass_panel(slide, KEY_BAND, key_blur)
-        T.line(bx + 0.3, by, 1.5, bh, "Messages clés", 10, GREY, anchor=MSO_ANCHOR.MIDDLE,
-               name="Messages clés – titre")
-        c0 = bx + 1.78
-        cw = (bx + bw - 0.08 - c0) / 3
-        # segment de la nouveauté légèrement éclairé
-        hl = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(c0 + 2 * cw), Inches(by + 0.07),
-                                    Inches(cw), Inches(bh - 0.14))
-        hl.name = "P3 – Segment éclairé"
-        hl.adjustments[0] = 0.5
-        alpha_fill(hl, "FFFFFF", 0.13)
-        hl.line.fill.background()
-        etree.SubElement(hl._element.spPr, qn("a:effectLst"))
-        for i in range(3):
-            cx = c0 + i * cw
-            if 0 < i < 3:
-                vline(slide, cx, by + 0.18, bh - 0.36, name=f"Séparateur {i}")
-            tx = cx + 0.28
-            tf = T.box(tx, by, cw - 0.4, bh, f"P{i + 1} – Message clé", MSO_ANCHOR.MIDDLE)
-            T.run(tf.paragraphs[0], KEY_MESSAGES[i][0], 8.5, LIGHT if i < 2 else GREY)
-            p = tf.add_paragraph()
-            T.run(p, KEY_MESSAGES[i][1], 14, INK, i == 2)
+        # ---------------- messages clés regroupés : bande éditoriale, un filet par message
+        T.line(MX, KEY_Y, 3, 0.18, "Messages clés", 9, GREY, name="Messages clés – titre")
+        ly = KEY_Y + 0.27
+        for i, (cx, cw) in enumerate(KEY_COLS):
+            hero = i == 2
+            line_w = PANEL[2] if hero else cw - 0.25
+            hairline(slide, cx, ly, line_w, name=f"P{i + 1} – Filet message",
+                     alpha=1.0 if hero else 0.35, weight=1.75 if hero else 0.75)
+            tf = T.box(cx, ly + 0.09, cw - 0.25, 0.55, f"P{i + 1} – Message clé")
+            T.run(tf.paragraphs[0], KEY_MESSAGES[i][0], 8.5, GREY if hero else LIGHT)
+            T.run(tf.add_paragraph(), KEY_MESSAGES[i][1], 14, INK, hero)
 
         # ---------------- pied de page
         tf = T.box(MX, FOOT_Y, 9.2, 0.3, "Source et mention")
