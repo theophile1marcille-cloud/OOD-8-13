@@ -226,6 +226,9 @@ class Text:
         tf.vertical_anchor = anchor
         if autofit:
             bp = tf._txBody.find(qn("a:bodyPr"))
+            for tag in ("a:spAutoFit", "a:noAutofit", "a:normAutofit"):  # un seul ajustement autorisé
+                for el in bp.findall(qn(tag)):
+                    bp.remove(el)
             etree.SubElement(bp, qn("a:normAutofit"))
         return tf
 
