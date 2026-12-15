@@ -85,18 +85,18 @@ def background_html(shadows):
 *{{margin:0;padding:0;box-sizing:border-box}}
 html,body{{width:1920px;height:1080px;overflow:hidden}}
 .stage{{position:absolute;inset:0;overflow:hidden;
-  background:radial-gradient(140% 120% at 0% 0%,#0a55c4 0%,#0B5ED7 35%,#0a4cb4 70%,#073a92 100%)}}
+  background:radial-gradient(140% 120% at 0% 0%,#001a85 0%,#00126E 45%,#000d55 100%)}}
 .b{{position:absolute;border-radius:50%}}
-.shadow{{position:absolute;border-radius:50%;background:radial-gradient(closest-side,rgba(0,18,60,.65),rgba(0,18,60,0));filter:blur(7px)}}
+.shadow{{position:absolute;border-radius:50%;background:radial-gradient(closest-side,rgba(0,4,30,.8),rgba(0,4,30,0));filter:blur(7px)}}
 .grain{{position:absolute;inset:0;opacity:.07;mix-blend-mode:overlay}}
 </style></head><body><div class="stage">
   <!-- forme bleue floutée derrière la nouveauté (réf. « Glassmorphism ») -->
   <!-- éclairage studio derrière la nouveauté : la machine sombre se détache sur une lumière claire -->
-  <div class="b" style="left:1050px;top:-80px;width:900px;height:860px;background:#3f8cff;filter:blur(130px);opacity:.9"></div>
-  <div class="b" style="left:1240px;top:60px;width:620px;height:600px;background:#8fc0ff;filter:blur(110px);opacity:.85"></div>
-  <div class="b" style="left:1390px;top:150px;width:380px;height:400px;background:#e4efff;filter:blur(90px);opacity:.85"></div>
-  <!-- profondeur : bords et bas plus sombres -->
-  <div class="b" style="left:-300px;top:700px;width:1400px;height:700px;background:#05317f;filter:blur(140px);opacity:.7"></div>
+  <div class="b" style="left:1000px;top:-120px;width:1000px;height:920px;background:#0B3FC4;filter:blur(140px);opacity:.9"></div>
+  <div class="b" style="left:1220px;top:40px;width:660px;height:620px;background:#4f86ff;filter:blur(120px);opacity:.8"></div>
+  <div class="b" style="left:1390px;top:150px;width:380px;height:400px;background:#d6e4ff;filter:blur(95px);opacity:.75"></div>
+  <!-- profondeur : bas plus sombre -->
+  <div class="b" style="left:-300px;top:720px;width:1500px;height:700px;background:#000a45;filter:blur(140px);opacity:.8"></div>
   {sh}
   <svg class="grain" width="1920" height="1080"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/></filter>
     <rect width="100%" height="100%" filter="url(#n)"/></svg>
