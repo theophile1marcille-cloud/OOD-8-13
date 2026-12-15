@@ -16,7 +16,7 @@ Parti pris
 
 Photos attendues dans --photos : produit1.png, produit2.png, produit3.png (PNG détourés).
 """
-import argparse, subprocess, tempfile
+import argparse, json, subprocess, tempfile
 from pathlib import Path
 
 from lxml import etree
@@ -51,8 +51,15 @@ LEFT_END = TX_X + TX_W
 HERO_BOX = (7.05, 0.62, 5.85, 4.25)    # zone max de la machine (x, y, w, h)
 PANEL = (6.78, 3.42, 3.78, 2.56)       # panneau de verre (x, y, w, h)
 
-KEY_Y = 6.32                   # bande des messages clés
-FOOT_Y = 7.12
+KEY_BAND = (0.6, 6.22, 12.133, 0.74)   # bande de verre des messages clés (x, y, w, h)
+FOOT_Y = 7.06
+
+# Textes réels (confidentiels) : livrables/rsna_contenu.json, jamais versionné.
+DEFAULT_CONTENT = {
+    "key_messages": [["Produit 1", "Le message à retenir"], ["Produit 2", "Le message à retenir"],
+                     ["Produit 3", "Le message à retenir"]],
+    "source": "Source : [document, date, pages].",
+}
 
 
 def px(v):
@@ -213,6 +220,20 @@ def hairline(slide, x, y, w, color="FFFFFF", name="Filet", alpha=0.28):
     return c
 
 
+def vline(slide, x, y, h, name="Séparateur", alpha=0.3):
+    from pptx.enum.shapes import MSO_CONNECTOR
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x), Inches(y), Inches(x), Inches(y + h))
+    c.name = name
+    c.line.width = Pt(0.75)
+    c.line.color.rgb = RGBColor(255, 255, 255)
+    etree.SubElement(c.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", str(int(alpha * 100000)))
+    etree.SubElement(c._element.spPr, qn("a:effectLst"))
+    st = c._element.find(qn("p:style"))
+    if st is not None:
+        c._element.remove(st)
+    return c
+
+
 class Text:
     def __init__(self, slide, font):
         self.s, self.font = slide, font
@@ -263,7 +284,8 @@ class Text:
         return tf
 
 
-def build(photos: Path, out: Path, font: str):
+def build(photos: Path, out: Path, font: str, content: dict):
+    KEY_MESSAGES, SOURCE = content["key_messages"], content["source"]
     ims = [load_product(photos / f"produit{i}.png") for i in (1, 2, 3)]
     # emplacements des photos
     rects = [fit(ims[i], (PH_X, ROWS[i] + 0.12, PH_W, ROW_H - 0.3)) for i in range(2)]
@@ -277,6 +299,7 @@ def build(photos: Path, out: Path, font: str):
         bg_png = render_background(work, shadows)
         bg_jpg = bg_to_jpeg(bg_png, work / "bg.jpg")
         blur = frosted_crop(bg_png, ims[2], rects[2], PANEL, work / "frost.png")
+        key_blur = frosted_crop(bg_png, ims[2], rects[2], KEY_BAND, work / "frost_key.png")
         files = []
         for i, im in enumerate(ims):
             f = work / f"p{i + 1}.png"
@@ -321,22 +344,36 @@ def build(photos: Path, out: Path, font: str):
         T.line(ix, py_ + 0.84, iw, 0.22, "Le bénéfice principal, en une ligne", 10.5, BODY, name="P3 – Accroche")
         T.benefits(ix, py_ + 1.12, iw, 7, 9.5, 12.2, "P3 – Avantages")
 
-        # ---------------- messages clés regroupés
-        hairline(slide, MX, KEY_Y, SW - 2 * MX, name="Filet messages clés", alpha=0.45)
-        T.line(MX, KEY_Y + 0.12, 1.5, 0.2, "Messages clés", 9, LIGHT, name="Messages clés – titre")
-        cols = [(2.2, 3.35), (5.75, 3.35), (9.3, 3.43)]
-        for i, (cx, cw) in enumerate(cols):
-            if i == 2:
-                bar(slide, cx, KEY_Y + 0.17, w=0.22, name="P3 – Trait message")
-            tf = T.box(cx + (0.32 if i == 2 else 0), KEY_Y + 0.1, cw - (0.32 if i == 2 else 0), 0.62,
-                       f"P{i + 1} – Message clé")
-            T.run(tf.paragraphs[0], f"Nom du produit {i + 1}", 9, GREY)
-            T.run(tf.add_paragraph(), "La phrase à retenir sur ce produit", 12.5, INK, i == 2)
+        # ---------------- messages clés regroupés : une bande de verre, 3 segments
+        bx, by, bw, bh = KEY_BAND
+        glass_panel(slide, KEY_BAND, key_blur)
+        T.line(bx + 0.3, by, 1.5, bh, "Messages clés", 10, GREY, anchor=MSO_ANCHOR.MIDDLE,
+               name="Messages clés – titre")
+        c0 = bx + 1.78
+        cw = (bx + bw - 0.08 - c0) / 3
+        # segment de la nouveauté légèrement éclairé
+        hl = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(c0 + 2 * cw), Inches(by + 0.07),
+                                    Inches(cw), Inches(bh - 0.14))
+        hl.name = "P3 – Segment éclairé"
+        hl.adjustments[0] = 0.5
+        alpha_fill(hl, "FFFFFF", 0.13)
+        hl.line.fill.background()
+        etree.SubElement(hl._element.spPr, qn("a:effectLst"))
+        for i in range(3):
+            cx = c0 + i * cw
+            if 0 < i < 3:
+                vline(slide, cx, by + 0.18, bh - 0.36, name=f"Séparateur {i}")
+            tx = cx + 0.28
+            tf = T.box(tx, by, cw - 0.4, bh, f"P{i + 1} – Message clé", MSO_ANCHOR.MIDDLE)
+            T.run(tf.paragraphs[0], KEY_MESSAGES[i][0], 8.5, LIGHT if i < 2 else GREY)
+            p = tf.add_paragraph()
+            T.run(p, KEY_MESSAGES[i][1], 14, INK, i == 2)
 
         # ---------------- pied de page
-        T.line(MX, FOOT_Y + 0.04, 7, 0.2, "Philips internal use only · © 2026 Koninklijke Philips N.V.",
-               7.5, LIGHT, name="Mention")
-        T.line(SW - MX - 3, FOOT_Y, 3, 0.24, "PHILIPS", 12, INK, True, PP_ALIGN.RIGHT,
+        tf = T.box(MX, FOOT_Y, 9.2, 0.3, "Source et mention")
+        T.run(tf.paragraphs[0], SOURCE, 7, LIGHT)
+        T.run(tf.add_paragraph(), "Philips internal use only · © 2026 Koninklijke Philips N.V.", 7, LIGHT)
+        T.line(SW - MX - 3, FOOT_Y + 0.02, 3, 0.24, "PHILIPS", 12, INK, True, PP_ALIGN.RIGHT,
                name="Logo (remplacer par le logo officiel)")
 
         slide.notes_slide.notes_text_frame.text = (
@@ -353,5 +390,8 @@ if __name__ == "__main__":
     ap.add_argument("--photos", default=str(ROOT / "livrables/photos"))
     ap.add_argument("--out", default=str(ROOT / "livrables/RSNA_2026_One_Slider_Template.pptx"))
     ap.add_argument("--font", default="Neue Frutiger World")
+    ap.add_argument("--content", default=str(ROOT / "livrables/rsna_contenu.json"))
     a = ap.parse_args()
-    print(build(Path(a.photos), Path(a.out), a.font))
+    c = Path(a.content)
+    content = {**DEFAULT_CONTENT, **(json.loads(c.read_text()) if c.exists() else {})}
+    print(build(Path(a.photos), Path(a.out), a.font, content))
