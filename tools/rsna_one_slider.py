@@ -30,10 +30,10 @@ from pptx.util import Emu, Inches, Pt
 
 ROOT = Path(__file__).resolve().parent.parent
 
-INK = "15181D"      # titres
-BODY = "2E333B"     # texte courant
-GREY = "626976"     # secondaire
-LIGHT = "8E949E"    # mentions
+INK = "FFFFFF"      # titres
+BODY = "F2F3F5"     # texte courant
+GREY = "D3D6DB"     # secondaire
+LIGHT = "B4B9C1"    # mentions
 BLUE = "0B5ED7"     # bleu Philips : ponctuation graphique seulement
 
 SW, SH = 13.333, 7.5
@@ -85,16 +85,18 @@ def background_html(shadows):
 *{{margin:0;padding:0;box-sizing:border-box}}
 html,body{{width:1920px;height:1080px;overflow:hidden}}
 .stage{{position:absolute;inset:0;overflow:hidden;
-  background:radial-gradient(120% 120% at 20% 10%,#f4f5f7 0%,#eceef1 55%,#e3e6ea 100%)}}
+  background:radial-gradient(140% 120% at 0% 0%,#0a55c4 0%,#0B5ED7 35%,#0a4cb4 70%,#073a92 100%)}}
 .b{{position:absolute;border-radius:50%}}
-.shadow{{position:absolute;border-radius:50%;background:radial-gradient(closest-side,rgba(20,28,45,.55),rgba(20,28,45,0));filter:blur(6px)}}
-.grain{{position:absolute;inset:0;opacity:.05;mix-blend-mode:multiply}}
+.shadow{{position:absolute;border-radius:50%;background:radial-gradient(closest-side,rgba(0,18,60,.65),rgba(0,18,60,0));filter:blur(7px)}}
+.grain{{position:absolute;inset:0;opacity:.07;mix-blend-mode:overlay}}
 </style></head><body><div class="stage">
   <!-- forme bleue floutée derrière la nouveauté (réf. « Glassmorphism ») -->
-  <div class="b" style="left:1150px;top:-120px;width:760px;height:900px;background:#0B5ED7;filter:blur(110px);opacity:.85;transform:rotate(-25deg)"></div>
-  <div class="b" style="left:1380px;top:120px;width:420px;height:640px;background:#5aa0ff;filter:blur(90px);opacity:.75;transform:rotate(-25deg)"></div>
-  <div class="b" style="left:1500px;top:260px;width:240px;height:380px;background:#eef3fb;filter:blur(70px);opacity:.95;transform:rotate(-25deg)"></div>
-  <div class="b" style="left:980px;top:420px;width:520px;height:420px;background:#0a4fc0;filter:blur(120px);opacity:.55"></div>
+  <!-- éclairage studio derrière la nouveauté : la machine sombre se détache sur une lumière claire -->
+  <div class="b" style="left:1050px;top:-80px;width:900px;height:860px;background:#3f8cff;filter:blur(130px);opacity:.9"></div>
+  <div class="b" style="left:1240px;top:60px;width:620px;height:600px;background:#8fc0ff;filter:blur(110px);opacity:.85"></div>
+  <div class="b" style="left:1390px;top:150px;width:380px;height:400px;background:#e4efff;filter:blur(90px);opacity:.85"></div>
+  <!-- profondeur : bords et bas plus sombres -->
+  <div class="b" style="left:-300px;top:700px;width:1400px;height:700px;background:#05317f;filter:blur(140px);opacity:.7"></div>
   {sh}
   <svg class="grain" width="1920" height="1080"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/></filter>
     <rect width="100%" height="100%" filter="url(#n)"/></svg>
@@ -172,17 +174,17 @@ def glass_panel(slide, rect, blur_png):
     s = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
     s.name = "Verre – voile"
     s.adjustments[0] = 0.2 / min(w, h)
-    alpha_fill(s, "FFFFFF", 0.52)
+    alpha_fill(s, "FFFFFF", 0.18)
     s.line.width = Pt(1)
     s.line.fill.solid()
     s.line.fill.fore_color.rgb = RGBColor(255, 255, 255)
-    etree.SubElement(s.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", "85000")
+    etree.SubElement(s.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", "60000")
     spPr = s._element.spPr
     eff = etree.SubElement(spPr, qn("a:effectLst"))
     sh = etree.SubElement(eff, qn("a:outerShdw"), blurRad=str(Emu(Inches(0.35))), dist=str(Emu(Inches(0.08))),
                           dir="5400000", algn="t", rotWithShape="0")
-    c = etree.SubElement(sh, qn("a:srgbClr"), val="0A1A3A")
-    etree.SubElement(c, qn("a:alpha")).set("val", "16000")
+    c = etree.SubElement(sh, qn("a:srgbClr"), val="001A55")
+    etree.SubElement(c, qn("a:alpha")).set("val", "30000")
     s.text_frame.text = ""
     return s
 
@@ -191,18 +193,19 @@ def bar(slide, x, y, w=0.32, h=0.035, name="Trait bleu"):
     s = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
     s.name = name
     s.fill.solid()
-    s.fill.fore_color.rgb = RGBColor.from_string(BLUE)
+    s.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
     s.line.fill.background()
     s.shadow.inherit = False
     return s
 
 
-def hairline(slide, x, y, w, color="C9CDD3", name="Filet"):
+def hairline(slide, x, y, w, color="FFFFFF", name="Filet", alpha=0.28):
     from pptx.enum.shapes import MSO_CONNECTOR
     c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x), Inches(y), Inches(x + w), Inches(y))
     c.name = name
     c.line.width = Pt(0.75)
     c.line.color.rgb = RGBColor.from_string(color)
+    etree.SubElement(c.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", str(int(alpha * 100000)))
     etree.SubElement(c._element.spPr, qn("a:effectLst"))
     st = c._element.find(qn("p:style"))
     if st is not None:
@@ -316,7 +319,7 @@ def build(photos: Path, out: Path, font: str):
         T.benefits(ix, py_ + 1.12, iw, 7, 9.5, 12.2, "P3 – Avantages")
 
         # ---------------- messages clés regroupés
-        hairline(slide, MX, KEY_Y, SW - 2 * MX, color="BFC4CB", name="Filet messages clés")
+        hairline(slide, MX, KEY_Y, SW - 2 * MX, name="Filet messages clés", alpha=0.45)
         T.line(MX, KEY_Y + 0.12, 1.5, 0.2, "Messages clés", 9, LIGHT, name="Messages clés – titre")
         cols = [(2.2, 3.35), (5.75, 3.35), (9.3, 3.43)]
         for i, (cx, cw) in enumerate(cols):
