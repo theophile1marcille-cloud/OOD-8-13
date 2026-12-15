@@ -1,154 +1,101 @@
-"""One-slider « RSNA 2026 – Recap » : gabarit PowerPoint en verre dépoli (glassmorphism).
+"""One-slider « RSNA 2026 – Recap », direction « studio clair » (v3).
 
-    python3 tools/rsna_one_slider.py [--out livrables/RSNA_2026_One_Slider_Template.pptx]
-                                     [--font "Neue Frutiger World"]
+    python3 tools/rsna_one_slider.py [--photos livrables/photos] [--font "Neue Frutiger World"]
+                                     [--out livrables/RSNA_2026_One_Slider_Template.pptx]
 
-Principe
-- Le décor (fond lumineux, cartes de verre, cadres photo, bulles) est dessiné en HTML/CSS,
-  rendu en image 4K par Chromium (Playwright) et posé en ARRIÈRE-PLAN de la slide :
-  il ne peut pas être déplacé par erreur.
-- Tout le texte est éditable (zones de texte natives), en blanc et gris uniquement.
-- Les 3 photos sont de vrais espaces réservés « Image » (masque de la mise en page) :
-  un clic sur l'icône insère la photo, recadrée automatiquement dans le cadre arrondi.
-- Le 3e produit (la nouveauté) a une carte plus large et plus lumineuse.
-- Les messages clés des 3 produits sont regroupés dans un bandeau commun sous les cartes.
-- Aucune donnée produit dans ce script : uniquement des textes d'exemple.
+Parti pris
+- Fond clair, asymétrique : la nouveauté (produit 3) occupe la moitié droite, en grand ;
+  les produits 1 et 2 sont empilés à gauche, en lignes éditoriales (photo + texte).
+- Les produits font le décor. Une seule forme bleue floutée (bleu Philips) derrière la nouveauté.
+- Verre dépoli réel : le panneau de la nouveauté est posé sur une copie floutée de ce qu'il
+  recouvre (fond + machine), puis un voile blanc translucide natif PowerPoint.
+- Texte noir et gris uniquement ; le bleu n'apparaît qu'en ponctuation (petits traits).
+- Messages clés des 3 produits regroupés dans une bande éditoriale en bas.
+- Tout le texte et les photos sont des objets PowerPoint modifiables ; seul le fond
+  (forme floue + ombres portées) est une image d'arrière-plan.
+
+Photos attendues dans --photos : produit1.png, produit2.png, produit3.png (PNG détourés).
 """
 import argparse, subprocess, tempfile
 from pathlib import Path
 
 from lxml import etree
+from PIL import Image, ImageDraw, ImageFilter
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# ------------------------------------------------------------------ couleurs du texte (pas de bleu)
-WHITE = "FFFFFF"
-SOFT = "E6E9EF"      # texte courant
-MUTED = "AEB4C0"     # texte secondaire
-FAINT = "858C99"     # mentions
+INK = "15181D"      # titres
+BODY = "2E333B"     # texte courant
+GREY = "626976"     # secondaire
+LIGHT = "8E949E"    # mentions
+BLUE = "0B5ED7"     # bleu Philips : ponctuation graphique seulement
 
-# ------------------------------------------------------------------ grille (pouces)
 SW, SH = 13.333, 7.5
-PX = 144                      # px par pouce dans le rendu HTML (1920 x 1080)
-MX = 0.55                     # marge latérale
-GAP = 0.26                    # gouttière entre cartes
-CY, CH = 1.50, 4.42           # haut et hauteur des cartes
-W3 = 4.45                     # largeur de la carte « nouveauté »
-W12 = (SW - 2 * MX - 2 * GAP - W3) / 2
-WIDTHS = [W12, W12, W3]
-PAD = 0.24
-TAG_Y, TAG_H = 0.22, 0.30     # bulles « modalité » / « nouveauté »
-PH_Y, PH_H = 0.66, 1.22       # cadre photo
-NAME_Y, SUB_Y = 2.0, 2.34
-BEN_Y, BEN_LH, BEN_N = 2.70, 0.218, 7
-KB_LABEL_Y = 6.04             # libellé du bandeau des messages clés
-KB_Y, KB_H = 6.28, 0.74       # bandeau des messages clés
-FOOT_Y = 7.17
+PX = 144                       # px/pouce du rendu HTML (1920 x 1080), x2 à l'export
+MX = 0.6
 
+# colonne gauche : produits 1 et 2
+ROWS = [1.98, 4.12]            # haut de chaque ligne
+ROW_H = 1.98
+PH_X, PH_W = 0.5, 2.25         # zone photo
+TX_X, TX_W = 2.98, 3.32        # zone texte
+LEFT_END = TX_X + TX_W
 
-def card_x(i):
-    return MX + sum(WIDTHS[:i]) + i * GAP
+# nouveauté
+HERO_BOX = (7.05, 0.62, 5.85, 4.25)    # zone max de la machine (x, y, w, h)
+PANEL = (6.78, 3.42, 3.78, 2.56)       # panneau de verre (x, y, w, h)
+
+KEY_Y = 6.32                   # bande des messages clés
+FOOT_Y = 7.12
 
 
 def px(v):
     return round(v * PX, 2)
 
 
-# ------------------------------------------------------------------ décor HTML
-def bubble(x, y, w, h, bright=False):
-    cls = "bubble bright" if bright else "bubble"
-    return f'<div class="{cls}" style="left:{px(x)}px;top:{px(y)}px;width:{px(w)}px;height:{px(h)}px"></div>'
+# ------------------------------------------------------------------ photos
+def load_product(path: Path, scale=2):
+    im = Image.open(path).convert("RGBA")
+    im = im.crop(im.getbbox())
+    im = im.resize((im.width * scale, im.height * scale), Image.LANCZOS)
+    return im.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
 
 
-def tag_w(text, size=9.5):
-    return 0.24 + len(text) * size * 0.0072
+def fit(im, box, valign="bottom"):
+    x, y, w, h = box
+    r = min(w / im.width, h / im.height)
+    fw, fh = im.width * r, im.height * r
+    fx = x + (w - fw) / 2
+    fy = y + (h - fh) if valign == "bottom" else y + (h - fh) / 2
+    return fx, fy, fw, fh
 
 
-def background_html(tags):
-    parts = []
-    for i in range(3):
-        x, w = card_x(i), WIDTHS[i]
-        hero = i == 2
-        inner = [
-            '<div class="sheen"></div>',
-            bubble(PAD, TAG_Y, tag_w(tags[i]), TAG_H),
-            f'<div class="photo{" hero" if hero else ""}" style="left:{px(PAD)}px;top:{px(PH_Y)}px;'
-            f'width:{px(w - 2 * PAD)}px;height:{px(PH_H)}px"></div>',
-            f'<div class="rule" style="left:{px(PAD)}px;top:{px(SUB_Y + 0.31)}px;width:{px(w - 2 * PAD)}px"></div>',
-        ]
-        if hero:
-            nw = tag_w("Nouveauté")
-            inner.append(bubble(w - PAD - nw, TAG_Y, nw, TAG_H, bright=True))
-        parts.append(f'<div class="card{" hero" if hero else ""}" style="left:{px(x)}px;top:{px(CY)}px;'
-                     f'width:{px(w)}px;height:{px(CH)}px">{"".join(inner)}</div>')
-    # bandeau des messages clés : une seule bulle, 3 segments alignés sur les cartes
-    segs = []
-    for i in range(1, 3):
-        x0 = card_x(i) - MX
-        if i == 2:
-            segs.append(f'<div class="kseg" style="left:{px(x0 - GAP / 2)}px;width:{px(WIDTHS[2] + GAP / 2 + 0.01)}px"></div>')
-        segs.append(f'<div class="ksep" style="left:{px(x0 - GAP / 2)}px"></div>')
-    band = (f'<div class="kband" style="left:{px(MX)}px;top:{px(KB_Y)}px;width:{px(SW - 2 * MX)}px;'
-            f'height:{px(KB_H)}px">{"".join(segs)}</div>')
+# ------------------------------------------------------------------ fond
+def background_html(shadows):
+    sh = "".join(
+        f'<div class="shadow" style="left:{px(cx - w / 2)}px;top:{px(cy - h / 2)}px;width:{px(w)}px;height:{px(h)}px;opacity:{o}"></div>'
+        for cx, cy, w, h, o in shadows)
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
 *{{margin:0;padding:0;box-sizing:border-box}}
-html,body{{width:1920px;height:1080px;overflow:hidden;background:#020611}}
-.stage{{position:absolute;inset:0;overflow:hidden;background:linear-gradient(180deg,#030a1f 0%,#01040d 100%)}}
-.blob{{position:absolute;border-radius:50%}}
-.card{{position:absolute;border-radius:28px;overflow:hidden;
-  background:linear-gradient(155deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.045) 40%,rgba(255,255,255,.03) 100%);
-  backdrop-filter:blur(40px) saturate(140%);-webkit-backdrop-filter:blur(40px) saturate(140%);
-  border:1px solid rgba(255,255,255,.16);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 30px 70px rgba(0,3,15,.55)}}
-.card.hero{{
-  background:linear-gradient(115deg,rgba(225,236,255,.30) 0%,rgba(110,160,255,.20) 30%,rgba(25,70,190,.16) 62%,rgba(6,18,60,.20) 100%);
-  border:1.4px solid rgba(255,255,255,.55);
-  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75),inset 0 0 30px rgba(170,205,255,.18),
-             0 0 0 1px rgba(160,200,255,.18),0 0 60px rgba(90,150,255,.45),0 40px 90px rgba(0,3,15,.6)}}
-.sheen{{position:absolute;inset:0;background:radial-gradient(120% 60% at 0% 0%,rgba(255,255,255,.10),rgba(255,255,255,0) 60%)}}
-/* bulle en verre : clair à gauche, profond à droite, liseré lumineux (réf. « pills ») */
-.bubble{{position:absolute;border-radius:999px;
-  background:linear-gradient(90deg,rgba(235,242,255,.34) 0%,rgba(120,165,255,.22) 40%,rgba(20,50,150,.18) 75%,rgba(5,15,50,.10) 100%);
-  border:1px solid rgba(255,255,255,.55);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -1.5px 3px rgba(110,160,255,.35),0 0 10px rgba(140,185,255,.25)}}
-.bubble.bright{{
-  background:linear-gradient(90deg,rgba(245,248,255,.62) 0%,rgba(160,195,255,.42) 45%,rgba(50,100,220,.32) 100%);
-  border:1px solid rgba(255,255,255,.85);
-  box-shadow:inset 0 1px 0 #fff,inset 0 -2px 4px rgba(90,140,255,.45),0 0 16px rgba(150,195,255,.55)}}
-.photo{{position:absolute;border-radius:18px;overflow:hidden;
-  background:radial-gradient(85% 110% at 50% 115%,rgba(150,190,255,.28) 0%,rgba(40,90,210,.14) 50%,rgba(0,0,0,0) 80%),
-             linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.02));
-  border:1px solid rgba(255,255,255,.14);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}}
-.photo.hero{{border-color:rgba(255,255,255,.30);
-  background:radial-gradient(85% 110% at 50% 115%,rgba(190,215,255,.40) 0%,rgba(60,110,230,.18) 50%,rgba(0,0,0,0) 80%),
-             linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.03))}}
-.rule{{position:absolute;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.35),rgba(255,255,255,0))}}
-.kband{{position:absolute;border-radius:999px;overflow:hidden;
-  background:linear-gradient(90deg,rgba(225,236,255,.20) 0%,rgba(100,150,255,.12) 30%,rgba(25,60,170,.12) 65%,rgba(8,20,60,.18) 100%);
-  backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);
-  border:1px solid rgba(255,255,255,.45);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -2px 6px rgba(110,160,255,.25),0 0 30px rgba(90,150,255,.22)}}
-.kseg{{position:absolute;top:0;bottom:0;
-  background:linear-gradient(90deg,rgba(170,205,255,.0),rgba(170,205,255,.20) 18%,rgba(120,170,255,.16) 100%)}}
-.ksep{{position:absolute;top:18%;bottom:18%;width:1px;
-  background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.45),rgba(255,255,255,0))}}
-.foot{{position:absolute;left:{px(MX)}px;right:{px(MX)}px;top:{px(FOOT_Y - 0.06)}px;height:1px;
-  background:linear-gradient(90deg,rgba(255,255,255,.14),rgba(255,255,255,.04))}}
-.grain{{position:absolute;inset:0;opacity:.06;mix-blend-mode:overlay}}
+html,body{{width:1920px;height:1080px;overflow:hidden}}
+.stage{{position:absolute;inset:0;overflow:hidden;
+  background:radial-gradient(120% 120% at 20% 10%,#f4f5f7 0%,#eceef1 55%,#e3e6ea 100%)}}
+.b{{position:absolute;border-radius:50%}}
+.shadow{{position:absolute;border-radius:50%;background:radial-gradient(closest-side,rgba(20,28,45,.55),rgba(20,28,45,0));filter:blur(6px)}}
+.grain{{position:absolute;inset:0;opacity:.05;mix-blend-mode:multiply}}
 </style></head><body><div class="stage">
-  <div class="blob" style="left:-260px;top:300px;width:1100px;height:900px;background:#0B5ED7;opacity:.55;filter:blur(140px)"></div>
-  <div class="blob" style="left:1150px;top:80px;width:1000px;height:900px;background:#1f6fff;opacity:.60;filter:blur(150px)"></div>
-  <div class="blob" style="left:1380px;top:260px;width:520px;height:520px;background:#a9cbff;opacity:.40;filter:blur(120px)"></div>
-  <div class="blob" style="left:560px;top:-320px;width:900px;height:520px;background:#0a3fa8;opacity:.45;filter:blur(140px)"></div>
-  {''.join(parts)}
-  {band}
-  <div class="foot"></div>
+  <!-- forme bleue floutée derrière la nouveauté (réf. « Glassmorphism ») -->
+  <div class="b" style="left:1150px;top:-120px;width:760px;height:900px;background:#0B5ED7;filter:blur(110px);opacity:.85;transform:rotate(-25deg)"></div>
+  <div class="b" style="left:1380px;top:120px;width:420px;height:640px;background:#5aa0ff;filter:blur(90px);opacity:.75;transform:rotate(-25deg)"></div>
+  <div class="b" style="left:1500px;top:260px;width:240px;height:380px;background:#eef3fb;filter:blur(70px);opacity:.95;transform:rotate(-25deg)"></div>
+  <div class="b" style="left:980px;top:420px;width:520px;height:420px;background:#0a4fc0;filter:blur(120px);opacity:.55"></div>
+  {sh}
   <svg class="grain" width="1920" height="1080"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/></filter>
     <rect width="100%" height="100%" filter="url(#n)"/></svg>
 </div></body></html>"""
@@ -162,17 +109,39 @@ const { chromium } = require('playwright');
   const p = await b.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 });
   await p.goto('file://' + html);
   await p.waitForTimeout(300);
-  await p.screenshot({ path: out, type: 'jpeg', quality: 92 });
+  await p.screenshot({ path: out, type: 'png' });
   await b.close();
 })();
 """
 
 
-def render_background(work: Path, tags) -> Path:
-    (work / "bg.html").write_text(background_html(tags))
+def render_background(work, shadows):
+    (work / "bg.html").write_text(background_html(shadows))
     (work / "render.js").write_text(RENDER_JS)
-    out = work / "bg.jpg"
+    out = work / "bg.png"
     subprocess.run(["node", str(work / "render.js"), str(work / "bg.html"), str(out)], check=True, cwd=work)
+    return out
+
+
+def frosted_crop(bg_png, hero_im, hero_rect, panel, out):
+    """Copie floutée de ce que recouvre le panneau (fond + machine)."""
+    k = 2 * PX  # px/pouce de l'image de fond
+    canvas = Image.open(bg_png).convert("RGBA")
+    x, y, w, h = hero_rect
+    canvas.alpha_composite(hero_im.resize((round(w * k), round(h * k)), Image.LANCZOS), (round(x * k), round(y * k)))
+    px_, py_, pw, ph = panel
+    m = 60
+    crop = canvas.crop((round(px_ * k) - m, round(py_ * k) - m, round((px_ + pw) * k) + m, round((py_ + ph) * k) + m))
+    crop = crop.filter(ImageFilter.GaussianBlur(26)).crop((m, m, crop.width - m, crop.height - m))
+    mask = Image.new("L", crop.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, crop.width - 1, crop.height - 1), radius=round(0.2 * k), fill=255)
+    crop.putalpha(mask)
+    crop.convert("RGBA").save(out)
+    return out
+
+
+def bg_to_jpeg(bg_png, out):
+    Image.open(bg_png).convert("RGB").save(out, quality=92)
     return out
 
 
@@ -180,8 +149,6 @@ def render_background(work: Path, tags) -> Path:
 def set_bg_picture(slide, img_path):
     _, rid = slide.part.get_or_add_image_part(str(img_path))
     cSld = slide._element.find(qn("p:cSld"))
-    for old in cSld.findall(qn("p:bg")):
-        cSld.remove(old)
     bg = etree.fromstring(
         '<p:bg xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
@@ -191,27 +158,56 @@ def set_bg_picture(slide, img_path):
     cSld.insert(0, bg)
 
 
-def add_pic_placeholders(layout, font):
-    """Ajoute 3 espaces réservés « Image » arrondis à la mise en page."""
-    tree = layout.shapes._spTree
-    for i in range(3):
-        x, y = card_x(i) + PAD, CY + PH_Y
-        w, h = WIDTHS[i] - 2 * PAD, PH_H
-        sp = etree.fromstring(f"""
-<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
-      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
- <p:nvSpPr><p:cNvPr id="{100 + i}" name="Photo produit {i + 1}"/>
-  <p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="pic" sz="quarter" idx="{20 + i}"/></p:nvPr></p:nvSpPr>
- <p:spPr><a:xfrm><a:off x="{Inches(x)}" y="{Inches(y)}"/><a:ext cx="{Inches(w)}" cy="{Inches(h)}"/></a:xfrm>
-  <a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 10000"/></a:avLst></a:prstGeom>
-  <a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
- <p:txBody><a:bodyPr lIns="91440" rIns="91440" anchor="ctr"><a:normAutofit/></a:bodyPr>
-  <a:lstStyle><a:lvl1pPr marL="0" indent="0" algn="ctr"><a:buNone/>
-   <a:defRPr sz="1000"><a:solidFill><a:srgbClr val="{MUTED}"/></a:solidFill>
-   <a:latin typeface="{font}"/></a:defRPr></a:lvl1pPr></a:lstStyle>
-  <a:p><a:r><a:rPr lang="fr-FR"/><a:t>Photo produit {i + 1} (PNG détouré idéal)</a:t></a:r></a:p></p:txBody>
-</p:sp>""")
-        tree.append(sp)
+def alpha_fill(shape, hex_, alpha):
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = RGBColor.from_string(hex_)
+    clr = shape.fill._xPr.find(qn("a:solidFill"))[0]
+    etree.SubElement(clr, qn("a:alpha")).set("val", str(int(alpha * 100000)))
+
+
+def glass_panel(slide, rect, blur_png):
+    x, y, w, h = rect
+    pic = slide.shapes.add_picture(str(blur_png), Inches(x), Inches(y), Inches(w), Inches(h))
+    pic.name = "Verre – flou (à régénérer si la machine bouge)"
+    s = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    s.name = "Verre – voile"
+    s.adjustments[0] = 0.2 / min(w, h)
+    alpha_fill(s, "FFFFFF", 0.52)
+    s.line.width = Pt(1)
+    s.line.fill.solid()
+    s.line.fill.fore_color.rgb = RGBColor(255, 255, 255)
+    etree.SubElement(s.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", "85000")
+    spPr = s._element.spPr
+    eff = etree.SubElement(spPr, qn("a:effectLst"))
+    sh = etree.SubElement(eff, qn("a:outerShdw"), blurRad=str(Emu(Inches(0.35))), dist=str(Emu(Inches(0.08))),
+                          dir="5400000", algn="t", rotWithShape="0")
+    c = etree.SubElement(sh, qn("a:srgbClr"), val="0A1A3A")
+    etree.SubElement(c, qn("a:alpha")).set("val", "16000")
+    s.text_frame.text = ""
+    return s
+
+
+def bar(slide, x, y, w=0.32, h=0.035, name="Trait bleu"):
+    s = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    s.name = name
+    s.fill.solid()
+    s.fill.fore_color.rgb = RGBColor.from_string(BLUE)
+    s.line.fill.background()
+    s.shadow.inherit = False
+    return s
+
+
+def hairline(slide, x, y, w, color="C9CDD3", name="Filet"):
+    from pptx.enum.shapes import MSO_CONNECTOR
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x), Inches(y), Inches(x + w), Inches(y))
+    c.name = name
+    c.line.width = Pt(0.75)
+    c.line.color.rgb = RGBColor.from_string(color)
+    etree.SubElement(c._element.spPr, qn("a:effectLst"))
+    st = c._element.find(qn("p:style"))
+    if st is not None:
+        c._element.remove(st)
+    return c
 
 
 class Text:
@@ -227,108 +223,120 @@ class Text:
         tf.vertical_anchor = anchor
         if autofit:
             bp = tf._txBody.find(qn("a:bodyPr"))
-            for c in list(bp):
-                bp.remove(c)
             etree.SubElement(bp, qn("a:normAutofit"))
         return tf
 
-    def run(self, p, text, size, color=WHITE, bold=False):
+    def run(self, p, text, size, color=BODY, bold=False):
         r = p.add_run()
         r.text = text
-        f = r.font
-        f.size, f.bold, f.name = Pt(size), bold, self.font
-        f.color.rgb = RGBColor.from_string(color)
+        r.font.size, r.font.bold, r.font.name = Pt(size), bold, self.font
+        r.font.color.rgb = RGBColor.from_string(color)
         return r
 
-    def line(self, x, y, w, h, text, size, color=WHITE, bold=False, align=PP_ALIGN.LEFT,
+    def line(self, x, y, w, h, text, size, color=BODY, bold=False, align=PP_ALIGN.LEFT,
              anchor=MSO_ANCHOR.TOP, name="Texte"):
         tf = self.box(x, y, w, h, name, anchor)
-        p = tf.paragraphs[0]
-        p.alignment = align
-        self.run(p, text, size, color, bold)
+        tf.paragraphs[0].alignment = align
+        self.run(tf.paragraphs[0], text, size, color, bold)
+        return tf
+
+    def benefits(self, x, y, w, n, size, lh_pt, name):
+        tf = self.box(x, y, w, n * lh_pt / 72 + 0.05, name, autofit=True)
+        for k in range(n):
+            p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+            pPr = p._p.get_or_add_pPr()
+            pPr.set("marL", str(Emu(Inches(0.14))))
+            pPr.set("indent", str(-Emu(Inches(0.14))))
+            ln = etree.SubElement(pPr, qn("a:lnSpc"))
+            etree.SubElement(ln, qn("a:spcPts")).set("val", str(int(lh_pt * 100)))
+            clr = etree.SubElement(pPr, qn("a:buClr"))
+            etree.SubElement(clr, qn("a:srgbClr")).set("val", LIGHT)
+            etree.SubElement(pPr, qn("a:buFont")).set("typeface", "Arial")
+            etree.SubElement(pPr, qn("a:buChar")).set("char", "–")
+            self.run(p, f"Avantage {k + 1}, formulé simplement", size, BODY)
         return tf
 
 
-def bullets(tf, items, size, font, lh_pt, color):
-    for k, txt in enumerate(items):
-        p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
-        pPr = p._p.get_or_add_pPr()
-        pPr.set("marL", str(Emu(Inches(0.16))))
-        pPr.set("indent", str(-Emu(Inches(0.16))))
-        ln = etree.SubElement(pPr, qn("a:lnSpc"))
-        etree.SubElement(ln, qn("a:spcPts")).set("val", str(int(lh_pt * 100)))
-        clr = etree.SubElement(pPr, qn("a:buClr"))
-        etree.SubElement(clr, qn("a:srgbClr")).set("val", MUTED)
-        etree.SubElement(pPr, qn("a:buSzPct")).set("val", "100000")
-        etree.SubElement(pPr, qn("a:buFont")).set("typeface", "Arial")
-        etree.SubElement(pPr, qn("a:buChar")).set("char", "•")
-        r = p.add_run()
-        r.text = txt
-        r.font.size, r.font.name = Pt(size), font
-        r.font.color.rgb = RGBColor.from_string(color)
+def build(photos: Path, out: Path, font: str):
+    ims = [load_product(photos / f"produit{i}.png") for i in (1, 2, 3)]
+    # emplacements des photos
+    rects = [fit(ims[i], (PH_X, ROWS[i] + 0.12, PH_W, ROW_H - 0.3)) for i in range(2)]
+    rects.append(fit(ims[2], HERO_BOX))
+    shadows = [(x + w * 0.52, y + h - 0.03, w * 0.95, 0.22, .55) for x, y, w, h in rects[:2]]
+    hx, hy, hw, hh = rects[2]
+    shadows.append((hx + hw * 0.55, hy + hh - 0.05, hw * 0.95, 0.38, .6))
 
-
-def build(out: Path, font: str):
-    tags = ["Modalité", "Modalité", "Modalité"]
     with tempfile.TemporaryDirectory() as d:
-        bg = render_background(Path(d), tags)
+        work = Path(d)
+        bg_png = render_background(work, shadows)
+        bg_jpg = bg_to_jpeg(bg_png, work / "bg.jpg")
+        blur = frosted_crop(bg_png, ims[2], rects[2], PANEL, work / "frost.png")
+        files = []
+        for i, im in enumerate(ims):
+            f = work / f"p{i + 1}.png"
+            im.save(f)
+            files.append(f)
 
         prs = Presentation()
         prs.slide_width, prs.slide_height = Inches(SW), Inches(SH)
-        layout = prs.slide_layouts[6]  # « Vide »
-        layout.name = "RSNA One-slider – 3 produits"
-        add_pic_placeholders(layout, font)
-        slide = prs.slides.add_slide(layout)
-        set_bg_picture(slide, bg)
-        for ph in slide.placeholders:
-            ph.name = f"Photo produit {ph.placeholder_format.idx - 19}"
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        set_bg_picture(slide, bg_jpg)
         T = Text(slide, font)
 
         # ---------------- en-tête
-        T.line(MX, 0.42, 4, 0.28, "✱  RSNA 2026 · Recap", 12, WHITE, name="Surtitre")
-        T.line(MX, 0.74, 8.2, 0.62, "Les nouveautés Philips à retenir", 32, WHITE, name="Titre")
-        T.line(SW - MX - 4.4, 0.86, 4.4, 0.5,
-               "Trois solutions présentées à Chicago, dont une nouveauté.", 11, MUTED,
-               align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.BOTTOM, name="Introduction")
+        T.line(MX, 0.5, 4, 0.25, "RSNA 2026 · Recap", 11, GREY, name="Surtitre")
+        T.line(MX, 0.76, 6.6, 0.6, "Les nouveautés Philips à retenir", 32, INK, name="Titre")
+        T.line(MX, 1.36, 5.6, 0.3, "Trois solutions présentées à Chicago, dont une nouveauté.", 11, GREY,
+               name="Introduction")
 
-        # ---------------- 3 cartes produit
-        for i in range(3):
-            x0, w = card_x(i), WIDTHS[i]
-            xi, wi = x0 + PAD, w - 2 * PAD
-            n, hero = i + 1, i == 2
-            T.line(xi, CY + TAG_Y, tag_w(tags[i]), TAG_H, tags[i], 9.5, WHITE,
-                   align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, name=f"P{n} – Modalité")
-            if hero:
-                nw = tag_w("Nouveauté")
-                T.line(x0 + w - PAD - nw, CY + TAG_Y, nw, TAG_H, "Nouveauté", 9.5, WHITE, True,
-                       PP_ALIGN.CENTER, MSO_ANCHOR.MIDDLE, name="P3 – Badge nouveauté")
-            T.line(xi, CY + NAME_Y, wi, 0.36, f"Nom du produit {n}", 20 if hero else 18, WHITE, True,
-                   name=f"P{n} – Nom")
-            T.line(xi, CY + SUB_Y, wi, 0.26, "Le bénéfice principal, en une ligne", 10.5, MUTED,
-                   name=f"P{n} – Accroche")
-            tf = T.box(xi, CY + BEN_Y, wi, BEN_LH * BEN_N + 0.04, f"P{n} – Avantages", autofit=True)
-            bullets(tf, [f"Avantage {k + 1}, formulé simplement" for k in range(BEN_N)],
-                    10, font, BEN_LH * 72, WHITE if hero else SOFT)
+        # ---------------- produits 1 et 2 (lignes éditoriales)
+        hairline(slide, MX, ROWS[0] - 0.08, LEFT_END - MX, name="Filet haut")
+        hairline(slide, MX, ROWS[1] - 0.08, LEFT_END - MX, name="Filet milieu")
+        for i in range(2):
+            y = ROWS[i]
+            x, py, w, h = rects[i]
+            pic = slide.shapes.add_picture(str(files[i]), Inches(x), Inches(py), Inches(w), Inches(h))
+            pic.name = f"Photo produit {i + 1}"
+            T.line(TX_X, y + 0.08, TX_W, 0.2, f"0{i + 1} · Modalité", 9, LIGHT, name=f"P{i + 1} – Modalité")
+            T.line(TX_X, y + 0.28, TX_W, 0.34, f"Nom du produit {i + 1}", 18, INK, True, name=f"P{i + 1} – Nom")
+            T.line(TX_X, y + 0.6, TX_W, 0.22, "Le bénéfice principal, en une ligne", 10, GREY,
+                   name=f"P{i + 1} – Accroche")
+            T.benefits(TX_X, y + 0.86, TX_W, 7, 9, 11.6, f"P{i + 1} – Avantages")
+
+        # ---------------- nouveauté
+        pic = slide.shapes.add_picture(str(files[2]), Inches(hx), Inches(hy), Inches(hw), Inches(hh))
+        pic.name = "Photo produit 3 (nouveauté)"
+        px_, py_, pw, ph = PANEL
+        glass_panel(slide, PANEL, blur)
+        ix, iw = px_ + 0.28, pw - 0.56
+        bar(slide, ix, py_ + 0.3, name="P3 – Trait nouveauté")
+        T.line(ix + 0.42, py_ + 0.22, iw - 0.42, 0.2, "Nouveauté · Modalité", 9, GREY, name="P3 – Modalité")
+        T.line(ix, py_ + 0.46, iw, 0.4, "Nom du produit 3", 22, INK, True, name="P3 – Nom")
+        T.line(ix, py_ + 0.84, iw, 0.22, "Le bénéfice principal, en une ligne", 10.5, BODY, name="P3 – Accroche")
+        T.benefits(ix, py_ + 1.12, iw, 7, 9.5, 12.2, "P3 – Avantages")
 
         # ---------------- messages clés regroupés
-        T.line(MX + 0.05, KB_LABEL_Y, 4, 0.24, "Messages clés", 11, MUTED, name="Messages clés – titre")
-        for i in range(3):
-            x0, w = card_x(i), WIDTHS[i]
-            pad_l = 0.40 if i == 0 else 0.20
-            tf = T.box(x0 + pad_l, KB_Y, w - pad_l - 0.2, KB_H, f"P{i + 1} – Message clé", MSO_ANCHOR.MIDDLE)
-            T.run(tf.paragraphs[0], f"Nom du produit {i + 1}", 9, MUTED if i < 2 else SOFT)
-            T.run(tf.add_paragraph(), "La phrase à retenir sur ce produit", 12, WHITE, i == 2)
+        hairline(slide, MX, KEY_Y, SW - 2 * MX, color="BFC4CB", name="Filet messages clés")
+        T.line(MX, KEY_Y + 0.12, 1.5, 0.2, "Messages clés", 9, LIGHT, name="Messages clés – titre")
+        cols = [(2.2, 3.35), (5.75, 3.35), (9.3, 3.43)]
+        for i, (cx, cw) in enumerate(cols):
+            if i == 2:
+                bar(slide, cx, KEY_Y + 0.17, w=0.22, name="P3 – Trait message")
+            tf = T.box(cx + (0.32 if i == 2 else 0), KEY_Y + 0.1, cw - (0.32 if i == 2 else 0), 0.62,
+                       f"P{i + 1} – Message clé")
+            T.run(tf.paragraphs[0], f"Nom du produit {i + 1}", 9, GREY)
+            T.run(tf.add_paragraph(), "La phrase à retenir sur ce produit", 12.5, INK, i == 2)
 
         # ---------------- pied de page
-        T.line(MX, FOOT_Y + 0.03, 7, 0.2, "Philips internal use only · © 2026 Koninklijke Philips N.V.",
-               8, FAINT, name="Mention")
-        T.line(SW - MX - 4, FOOT_Y, 4, 0.24, "PHILIPS", 12, WHITE, True, PP_ALIGN.RIGHT,
+        T.line(MX, FOOT_Y + 0.04, 7, 0.2, "Philips internal use only · © 2026 Koninklijke Philips N.V.",
+               7.5, LIGHT, name="Mention")
+        T.line(SW - MX - 3, FOOT_Y, 3, 0.24, "PHILIPS", 12, INK, True, PP_ALIGN.RIGHT,
                name="Logo (remplacer par le logo officiel)")
 
         slide.notes_slide.notes_text_frame.text = (
-            "Gabarit : remplacez les textes d'exemple. Photos : cliquez sur l'icône de chaque cadre "
-            "(PNG détouré recommandé). Le décor est l'arrière-plan de la slide (Format de l'arrière-plan). "
-            "Remplacez le mot PHILIPS du pied de page par le logo officiel.")
+            "Gabarit : remplacez les textes d'exemple. Photos : clic droit > Changer l'image (PNG détouré). "
+            "Le panneau de verre de la nouveauté contient une copie floutée de la machine : si vous la déplacez, "
+            "relancez tools/rsna_one_slider.py. Remplacez PHILIPS par le logo officiel.")
         out.parent.mkdir(parents=True, exist_ok=True)
         prs.save(out)
     return out
@@ -336,7 +344,8 @@ def build(out: Path, font: str):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    ap.add_argument("--photos", default=str(ROOT / "livrables/photos"))
     ap.add_argument("--out", default=str(ROOT / "livrables/RSNA_2026_One_Slider_Template.pptx"))
     ap.add_argument("--font", default="Neue Frutiger World")
     a = ap.parse_args()
-    print(build(Path(a.out), a.font))
+    print(build(Path(a.photos), Path(a.out), a.font))
