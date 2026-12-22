@@ -17,7 +17,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from lxml import etree
-from PIL import Image
+from PIL import Image, ImageOps
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
@@ -324,37 +324,66 @@ const N=84;for(let l=0;l<N;l++){const v=l/(N-1);let px,py;
     tree.insert(2, pic), tree.insert(3, veil._element)
 
 
-def s_trends(prs, work, *_):
+TRENDS = {"title": "Les 5 tendances qui ont marqué le CT", "intro": "Ce qu'on a vu au salon, et ce que ça change pour nous",
+          "credits": "", "notes": "", "items": [["Nom de la tendance", "Ce qu'on a vu sur les stands.", "ce que ça change."]] * 5}
+
+
+def trend_photo(folder, i):
+    return next((f for e in ("png", "jpg") if (f := folder / "tendances" / f"{i}.{e}").exists()), None)
+
+
+def s_trends(prs, work, _, content):
+    """Deux tendances en grand, trois dessous. Photos lues dans <photos>/tendances/1..5 (png détouré ou jpg),
+    sinon un visuel dessiné. Elles restent hors du dépôt : elles appartiennent aux constructeurs."""
+    c = {**TRENDS, **content.get("trends", {})}
+    top, hh, cw, ch, cy = 1.78, 2.62, 3.78, 1.06, 4.56
+    gap = (CW - 3 * cw) / 2
+    rects = [(0, top, 7.5, hh), (7.6, top, SW - 7.6, hh)] + [(MX + i * (cw + gap), cy, cw, ch) for i in range(3)]
     bg = render(work, "trends", page(light(1500, 1000, 1100, 500, "#0B3FC4", 150, .45) + DEEP))
-    ha = 2.92
-    ra, rb = (0, 1.86, 7.5, ha), (7.6, 1.86, SW - 7.6, ha)
-    pa, pb = [(round(r[2] * PX), round(r[3] * PX)) for r in (ra, rb)]
-    a = render(work, "tr_a", page(light(pa[0] * .68, 120, 700, 420, "#0B3FC4", 90, .9), f"detector({pa[0]},{pa[1]})", *pa), pa)
-    b = render(work, "tr_b", page(light(pb[0] * .66, 150, 560, 380, "#0B3FC4", 90, .9), f"helix({pb[0]},{pb[1]})", *pb), pb)
-    P = Page(prs, 2, "RSNA – 5 tendances", bg_to_jpeg(bg, work / "trends.jpg"), "Les 5 grandes tendances du marché CT",
-             "Deux mouvements de fond, trois à suivre de près.")
-    for i, r in enumerate((ra, rb)):
-        x = MX if i == 0 else r[0] + .35
-        w = 6.3 if i == 0 else SW - MX - x
-        y = r[1] + r[3]
-        P.t(f"Tendance {i + 1} – Titre", x, y - 1.6, w, .42, 24, INK, f"{i + 1}. Nom de la tendance", True)
-        P.t(f"Tendance {i + 1} – Explication", x, y - 1.12, w, .5, 14, BODY,
-            "Ce qui change sur le marché, en une ou deux phrases simples et concrètes.")
-        P.t(f"Tendance {i + 1} – En clair", x, y - .5, w, .28, 14, INK, "En clair : ce que ça change pour l'hôpital.", True)
-    cw, gap = 3.78, (CW - 3 * 3.78) / 2
-    for i in range(3):
-        x, y = MX + i * (cw + gap), 5.12
-        P.line(x, y, cw)
-        P.t(f"Tendance {i + 3} – Titre", x, y + .14, cw, .32, 17, INK, f"{i + 3}. Nom de la tendance", True)
-        P.t(f"Tendance {i + 3} – Explication", x, y + .52, cw, .46, 13, GREY,
-            "Ce qui change sur le marché, en une ou deux phrases simples.")
-        P.t(f"Tendance {i + 3} – En clair", x, y + 1.1, cw, .46, 13, INK, "En clair : ce que ça change pour l'hôpital.")
-    s = P.slide("Mettez en haut les deux tendances les plus importantes. Visuels remplaçables : clic droit > Changer "
-                "l'image. À gauche une matrice de détecteur, à droite la trajectoire en hélice du tube autour du patient.")
-    picture_behind(s, bg_to_jpeg(a, work / "a.jpg"), ra, "Visuel tendance 1", "Matrice de détecteur touchée par des photons")
-    picture_behind(s, bg_to_jpeg(b, work / "b.jpg"), rb, "Visuel tendance 2", "Trajectoire hélicoïdale du tube à rayons X")
-    behind_text(s, scrim(s, (ra[0], ra[1] + .5, ra[2], ha - .5), "Voile tendance 1"),
-                scrim(s, (rb[0], rb[1] + .5, rb[2], ha - .5), "Voile tendance 2"))
+    P = Page(prs, 2, "RSNA – 5 tendances", bg_to_jpeg(bg, work / "trends.jpg"), c["title"], c["intro"])
+    for i, (x0, y0, w0, h0) in enumerate(rects):
+        title, seen, us = c["items"][i]
+        big = i < 2
+        x = x0 if i > 1 else 4.35 if i == 0 else x0 + .3
+        w = cw if i > 1 else 3.0 if i == 0 else SW - MX - x
+        n = f"Tendance {i + 1} – "
+        if i == 0:
+            P.t(n + "Titre", x, top + .2, w, .68, 20, INK, f"1. {title}", True)
+            P.t(n + "Vu au salon", x, top + .94, w, .84, 13, BODY, seen)
+            P.t(n + "Pour nous", x, top + 1.86, w, .62, 13, INK, "Pour nous : " + us, True)
+        elif big:
+            P.t(n + "Titre", x, top + 1.22, w, .34, 20, INK, f"2. {title}", True)
+            P.t(n + "Vu au salon", x, top + 1.58, w, .42, 13, BODY, seen)
+            P.t(n + "Pour nous", x, top + 2.06, w, .42, 13, INK, "Pour nous : " + us, True)
+        else:
+            P.t(n + "Titre", x, cy + ch + .1, w, .26, 15, INK, f"{i + 1}. {title}", True)
+            P.t(n + "Vu au salon", x, cy + ch + .4, w, .4, 12, BODY, seen)
+            P.t(n + "Pour nous", x, cy + ch + .86, w, .4, 12, INK, "Pour nous : " + us, True)
+    s = P.slide(c["notes"] or "Une photo par tendance. Pour en changer : clic droit > Changer l'image.")
+    if c["credits"]:
+        next(p for p in s.placeholders if p.name == "Source").text_frame.text = c["credits"]
+    cuts = []
+    for i, r in enumerate(rects):
+        w, h = round(r[2] * PX), round(r[3] * PX)
+        f, name = trend_photo(Path(content["photos"]), i + 1), f"Visuel tendance {i + 1}"
+        if f and f.suffix == ".jpg":
+            im = ImageOps.fit(Image.open(f).convert("RGB"), (w * 2, h * 2), Image.LANCZOS)
+            im.save(work / f"t{i}.jpg", quality=92)
+            picture_behind(s, work / f"t{i}.jpg", r, name, c["items"][i][0])
+            continue
+        js = "" if f else f"detector({w},{h})"
+        spot = light(w * (.3 if i == 0 else .5), h * .45, w * .62, h * 1.1, "#2F6BFF", 60, .85)
+        base = render(work, f"tr{i}", page(spot, js, w, h), (w, h))
+        picture_behind(s, bg_to_jpeg(base, work / f"t{i}.jpg"), r, f"Fond tendance {i + 1}", "")
+        if f:
+            im = Image.open(f)
+            box = (.3, top + .12, 3.8, hh - .24) if i == 0 else (r[0] + .15, top + .06, r[2] - .3, 1.24) if i == 1 else \
+                (r[0], r[1] + .06, r[2], r[3] - .12)
+            k = min(box[2] / im.width, box[3] / im.height)
+            cuts.append((f, (box[0] + (box[2] - im.width * k) / 2, box[1] + (box[3] - im.height * k) / 2,
+                             im.width * k, im.height * k), name, c["items"][i][0]))
+    for f, box, name, descr in cuts:
+        picture_behind(s, f, box, name, descr)
 
 
 def arc(slide, cx, cy, r, a0, a1, on, name):
@@ -556,4 +585,4 @@ if __name__ == "__main__":
     ap.add_argument("--content", default=str(ROOT / "livrables/rsna_contenu.json"))
     a = ap.parse_args()
     c = Path(a.content)                          # textes réels : fichier local, jamais versionné
-    print(build(Path(a.photos), Path(a.out), a.font, json.loads(c.read_text()) if c.exists() else {}))
+    print(build(Path(a.photos), Path(a.out), a.font, {"photos": a.photos, **(json.loads(c.read_text()) if c.exists() else {})}))
