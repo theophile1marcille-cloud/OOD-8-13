@@ -446,34 +446,54 @@ def s_rivals(prs, work, _, content):
         g._element.nvGrpSpPr.cNvPr.set("descr", f"Statut : {status}")
 
 
-def s_answers(prs, work, ims, _):
-    """La machine projette quatre faisceaux : une réponse par faisceau."""
-    rect = fit(ims[2], (.3, 2.35, 5.0, 4.0))
-    x, y, w, h = rect
-    ox, oy = x + .765 * w, y + .52 * h
-    y0, bh, st, bx = 1.95, 1.1, 1.235, 6.15
-    js = f"""
-const O=[{ox * PX},{oy * PX}];g.lineWidth=1.2;g.beginPath();g.rect(O[0]+80,0,1920,1080);g.clip();
-for(let i=0;i<4;i++){{const t=({y0}+i*{st})*144,b=t+{bh}*144,X={bx}*144;
-  let f=g.createLinearGradient(O[0],0,1920,0);
-  f.addColorStop(0,'rgba(225,236,255,.95)');f.addColorStop(.16,'rgba(120,165,255,.62)');f.addColorStop(.34,'rgba(62,112,240,.50)');f.addColorStop(1,'rgba(30,80,215,.16)');
-  g.fillStyle=f;g.beginPath();g.moveTo(...O);g.lineTo(X,t);g.lineTo(1920,t);g.lineTo(1920,b);g.lineTo(X,b);g.closePath();g.fill();
-  f=g.createLinearGradient(O[0],0,1920,0);f.addColorStop(0,'rgba(255,255,255,.9)');f.addColorStop(.5,'rgba(255,255,255,.45)');f.addColorStop(1,'rgba(255,255,255,.05)');
-  g.strokeStyle=f;for(const e of [t,b]){{g.beginPath();g.moveTo(...O);g.lineTo(X,e);g.lineTo(1920,e);g.stroke();}}}}"""
-    bg = render(work, "answers", page(studio(ox * PX - 60, oy * PX, .8) + DEEP + shadow(rect), js))
-    P = Page(prs, 4, "RSNA – Comment répondre", bg_to_jpeg(bg, work / "answers.jpg"), "Comment répondre à la concurrence",
-             "Quatre réponses à avoir en tête, produit ou technologie.")
-    for i in range(4):
+ANSWERS = {"intro": "À chaque annonce sa réponse, dans la bonne gamme", "source": "",
+           # produits montrés (1 à 3, un ou plusieurs), annonce visée, nom, argument, phrase
+           "items": [[p, "Face à : l'annonce du concurrent", n, "Notre avantage, expliqué simplement et avec un exemple.",
+                      "« La phrase à dire au client. »"]
+                     for p, n in (([1], "Produit 1"), ([2], "Produit 2"), ([3], "Produit 3"), ([1, 2, 3], "Toute la gamme"))]}
+
+
+def s_answers(prs, work, ims, content):
+    """Quatre réponses ; chaque faisceau part du produit qui répond, pas toujours le même."""
+    c = {**ANSWERS, **content.get("answers", {})}
+    y0, bh, st, bx = 1.88, 1.16, 1.28, 3.85
+    pics, origins, shades = [], [], ""
+    for i, (prods, *_) in enumerate(c["items"]):
         t = y0 + i * st
-        P.t(f"Réponse {i + 1} – Face à", 6.4, t + .2, 2.75, .24, 13, GREY, "Face à : l'annonce")
-        P.t(f"Réponse {i + 1} – Nom", 6.4, t + .46, 2.75, .42, 21, INK, "Produit ou techno", True)
-        P.t(f"Réponse {i + 1} – Argument", 9.35, t + .13, 3.5, .46, 13, BODY, "Notre avantage, expliqué simplement et avec un exemple.")
-        P.t(f"Réponse {i + 1} – À dire", 9.35, t + .7, 3.5, .26, 14, INK, "« La phrase à dire au client. »", True)
-    s = P.slide("Chaque faisceau est une réponse : l'annonce visée, ce qu'on met en avant, l'argument, la phrase à dire. "
-                "Photo remplaçable : clic droit > Changer l'image.")
-    f = work / "p3.png"
-    ims[2].save(f)
-    picture_behind(s, f, rect, "Photo produit", "Scanner Philips")
+        n = len(prods)
+        for k, p in enumerate(prods):
+            im = ims[p - 1]
+            box = (MX, t - .04, 2.35, bh + .08) if n == 1 else (MX - .1 + k * 2.5 / n, t + .2, 2.5 / n + .12, bh - .3)
+            r = fit(im, box)
+            pics.append((i, p, r))
+            shades += shadow(r)
+        x, y, w, h = r
+        origins.append((x + .72 * w, y + .48 * h))
+    js = f"""
+const O={json.dumps([[a * PX, b * PX] for a, b in origins])};g.lineWidth=1.2;
+O.forEach((o,i)=>{{const t=({y0}+i*{st})*144,b=t+{bh}*144,X={bx}*144;
+  let f=g.createLinearGradient(o[0],0,1920,0);
+  f.addColorStop(0,'rgba(225,236,255,.9)');f.addColorStop(.12,'rgba(120,165,255,.6)');f.addColorStop(.3,'rgba(62,112,240,.48)');f.addColorStop(1,'rgba(30,80,215,.14)');
+  g.fillStyle=f;g.beginPath();g.moveTo(...o);g.lineTo(X,t);g.lineTo(1920,t);g.lineTo(1920,b);g.lineTo(X,b);g.closePath();g.fill();
+  f=g.createLinearGradient(o[0],0,1920,0);f.addColorStop(0,'rgba(255,255,255,.8)');f.addColorStop(.4,'rgba(255,255,255,.4)');f.addColorStop(1,'rgba(255,255,255,.05)');
+  g.strokeStyle=f;for(const e of [t,b]){{g.beginPath();g.moveTo(...o);g.lineTo(X,e);g.lineTo(1920,e);g.stroke();}}}});"""
+    glow = "".join(light(1.75 * PX, (y0 + i * st + bh / 2) * PX, 420, 200, "#3f78ff", 60, .75) for i in range(4))
+    bg = render(work, "answers", page(light(260, 640, 900, 1000, "#0B3FC4", 140, .7) + DEEP + glow + shades, js))
+    P = Page(prs, 4, "RSNA – Comment répondre", bg_to_jpeg(bg, work / "answers.jpg"), "Comment répondre à la concurrence", c["intro"])
+    for i, (_, face, name, arg, say) in enumerate(c["items"]):
+        t = y0 + i * st
+        P.t(f"Réponse {i + 1} – Face à", 4.1, t + .22, 3.3, .24, 13, GREY, face)
+        P.t(f"Réponse {i + 1} – Nom", 4.1, t + .48, 3.3, .42, 22, INK, name, True)
+        P.t(f"Réponse {i + 1} – Argument", 7.6, t + .22, SW - MX - 7.6, .28, 15, BODY, arg)
+        P.t(f"Réponse {i + 1} – À dire", 7.6, t + .6, SW - MX - 7.6, .3, 16, INK, say, True)
+    s = P.slide("Chaque faisceau part du produit qui répond. Pour changer de produit sur une ligne : clic droit sur la photo > "
+                "Changer l'image, ou copier la photo d'une autre ligne. Un même produit peut servir deux fois.")
+    if c["source"]:
+        next(p for p in s.placeholders if p.name == "Source").text_frame.text = c["source"]
+    for i, p, r in pics:
+        f = work / f"p{p}.png"
+        ims[p - 1].save(f)
+        picture_behind(s, f, r, f"Réponse {i + 1} – Photo produit {p}", f"Scanner Philips, produit {p}")
 
 
 # 8 dessins au trait de lumière, 403 x 158 px, reliés par un même rayon à mi-hauteur
