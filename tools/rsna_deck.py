@@ -8,7 +8,7 @@
 
 - 6 mises en page réutilisables (Nouvelle diapositive) : fond + espaces réservés de texte.
 - Logo et mention de confidentialité : une seule fois, dans le masque.
-- Visuels calculés (canvas) : anneau de points, sinogramme, détecteur, hélice. Aucune image tierce.
+- Visuels calculés (canvas) : anneau de points, flux, détecteur, hélice. Aucune image tierce.
 - Aucune donnée de marché ni de produit dans ce script : textes d'exemple uniquement.
   Les définitions du lexique sont génériques et restent à valider.
 """
@@ -45,20 +45,6 @@ function ring(cx,cy,r0,r1,rows,n,tw,lx,ly,a){
       const s=2*Math.PI*r/n*0.24*(0.65+0.35*Math.sin(Math.PI*t));
       g.fillStyle=`rgba(${190+60*lit|0},${212+38*lit|0},255,${al})`;
       g.beginPath();g.arc(x,y,s,0,7);g.fill();}}}
-// sinogramme : projections analytiques d'un fantôme d'ellipses (angle = vertical, détecteur = horizontal)
-function sino(x0,w,h,fade){
-  const E=[[0,0,.80,.60,0,1],[0,0,.75,.55,0,-.72],[-.34,.02,.20,.33,.15,-.22],[.34,.02,.20,.33,-.15,-.22],
-    [.02,.36,.09,.09,0,1.3],[.05,-.14,.14,.11,.4,.45],[-.62,.05,.035,.09,0,1.5],[.62,.05,.035,.09,0,1.5],
-    [-.45,-.36,.05,.03,.6,1.5],[.45,-.36,.05,.03,-.6,1.5],[-.30,.12,.03,.03,0,1.6],[.28,-.10,.022,.022,0,1.9]];
-  const W=w*2,H=h*2,im=g.createImageData(W,H),d=im.data,row=new Float32Array(W);
-  for(let y=0;y<H;y++){const th=y/H*Math.PI*1.55+.35,c=Math.cos(th),s=Math.sin(th);row.fill(0);
-    for(const [ex,ey,a,b,p,v] of E){const A=Math.hypot(a*Math.cos(th-p),b*Math.sin(th-p)),c0=ex*c+ey*s;
-      for(let x=0;x<W;x++){const u=(x/W-.5)*2.0-c0,q=A*A-u*u;if(q>0)row[x]+=2*v*a*b*Math.sqrt(q)/(A*A);}}
-    for(let x=0;x<W;x++){let v=Math.max(0,Math.min(1,row[x]/1.05));v=Math.pow(v,1.35);
-      const f=Math.min(1,Math.max(0,x/W/fade)),i=4*(y*W+x);
-      d[i]=20+225*Math.pow(v,1.5);d[i+1]=70+175*v;d[i+2]=200+55*v;d[i+3]=255*Math.min(1,v*1.25)*f*f*(3-2*f)*.92;}}
-  const o=document.createElement('canvas');o.width=W;o.height=H;o.getContext('2d').putImageData(im,0,0);
-  g.drawImage(o,x0,0,w,h);}
 // matrice de détecteur vue en perspective, quelques pixels touchés par un photon
 function detector(W,H){
   const P=(u,v)=>{const z=1/(0.42+v*0.95);return [W*.60+(u-.5)*W*1.25*z, H*1.16-(z-.55)*H*.70]};
@@ -275,7 +261,7 @@ def s_agenda(prs, work, *_):
                                      "ring(1600,560,215,640,17,84,.95,.55,-.65,1)", extra=FLOOR))
     P = Page(prs, 0, "RSNA – Au programme", bg_to_jpeg(bg, work / "agenda.jpg"), "Au programme",
              "Le marché du scanner expliqué simplement, en six étapes.")
-    rows = [("1", "coup d'œil sur le RSNA 2026", "Le salon en quelques chiffres, et une notion pour bien démarrer"),
+    rows = [("1", "coup d'œil sur le RSNA 2026", "Quatre chiffres et le message à retenir"),
             ("5", "grandes tendances du marché CT", "Ce qui fait bouger le scanner aujourd'hui"),
             ("3", "solutions Philips", "Ce que nous avons présenté, dont une nouveauté"),
             ("6", "concurrents et leurs annonces", "Ce qu'ils ont montré, et ce que ça veut dire"),
@@ -292,38 +278,48 @@ def s_agenda(prs, work, *_):
             "Si le nombre d'éléments change, changez le chiffre.")
 
 
-def s_glance(prs, work, *_):
-    bg = render(work, "glance", page(light(1500, 420, 900, 900, "#0B3FC4", 150, .7) + DEEP, "sino(900,1020,1080,.42)", extra=FLOOR))
-    P = Page(prs, 1, "RSNA – En un coup d'œil", bg_to_jpeg(bg, work / "glance.jpg"), "RSNA 2026 en un coup d'œil",
-             "Le grand rendez-vous de la radiologie, à Chicago.")
-    P.t("Grand chiffre", MX, 1.9, 6.5, 1.75, 125, INK, "00 000", anchor="ctr")
-    P.t("Grand chiffre – Légende", MX, 3.72, 6.3, .6, 18, INK, "Ce que ce chiffre veut dire, en une phrase simple")
-    for i in range(3):
-        x = MX + i * 2.12
-        P.line(x, 4.8, 1.85)
-        P.t(f"Chiffre {i + 2}", x, 4.93, 1.9, .75, 46, INK, "000", anchor="ctr")
-        P.t(f"Chiffre {i + 2} – Légende", x, 5.75, 1.85, .7, 13, GREY, "Légende courte, deux lignes au plus")
-    gx, gy, gw, gh = panel = (7.85, 2.5, 4.88, 3.3)
+GLANCE = {"message": "Le message global du salon, en une phrase",
+          "from": "Premium", "to": "Milieu de gamme",
+          "numbers": [["0", "premier chiffre"], ["0", "deuxième chiffre"], ["00", "troisième chiffre"], ["0", "quatrième chiffre"]],
+          "takeaway": "Ce qui a changé cette année, en deux phrases simples.", "so_what": "Ce qui fera la différence."}
+
+
+def s_glance(prs, work, _, content):
+    """Les chiffres descendent le long d'un flux qui part du premium et s'élargit vers le milieu de gamme."""
+    c = {**GLANCE, **content.get("glance", {})}
+    js = """
+const N=84;for(let l=0;l<N;l++){const v=l/(N-1);let px,py;
+  for(let x=0;x<=1920;x+=6){const i=x/144,q=i/13.333,T=3.78+.145*(i-.6),S=.10+3.0*Math.pow(q,1.35);
+    const y=(T+S*v+Math.sin(i*.75+v*4.2)*.30*q*v)*144;
+    if(x){const f=Math.pow(Math.sin(Math.PI*(.06+.88*v)),.6)*(.95-.40*q)*(.55+.45*Math.sin(v*21+i*.55));
+      g.strokeStyle=`rgba(${150+95*(1-q)|0},${190+55*(1-q)|0},255,${Math.max(.03,f)})`;g.lineWidth=1.3;
+      g.beginPath();g.moveTo(px,py);g.lineTo(x,y);g.stroke()}px=x;py=y}}
+"""
+    glow = ('<div style="position:absolute;left:-200px;top:640px;width:2400px;height:330px;transform:rotate(9deg);'
+            'background:linear-gradient(90deg,rgba(79,134,255,.75),rgba(20,75,215,.65) 50%,rgba(11,63,196,.55));filter:blur(85px)"></div>')
+    bg = render(work, "glance", page(DEEP + glow, js, extra=FLOOR))
+    P = Page(prs, 1, "RSNA – En un coup d'œil", bg_to_jpeg(bg, work / "glance.jpg"), "RSNA 2026 en un coup d'œil", c["message"])
+    for i, (n, lab) in enumerate(c["numbers"]):
+        x, y = MX + i * 3.1, 1.86 + i * .45
+        P.t(f"Chiffre {i + 1}", x, y, 2.75, 1.12, 80, INK, n, anchor="ctr")
+        P.t(f"Chiffre {i + 1} – Légende", x + .05, y + 1.16, 2.62, .5, 15, INK, lab)
+    P.t("Flux – Départ", MX + .05, 4.12, 1.6, .24, 13, GREY, c["from"])
+    P.t("Flux – Arrivée", SW - MX - 2.2, 6.72, 2.2, .24, 13, GREY, c["to"], algn="r")
+    gx, gy, gw, gh = panel = (MX, 4.78, 8.35, 2.05)
     ix, iw = gx + .34, gw - .68
-    P.t("Notion – Rubrique", ix, gy + .3, iw, .24, 12, GREY, "Une notion à comprendre")
-    P.t("Notion – Nom", ix, gy + .56, iw, .45, 25, INK, "Nom de la notion", True)
-    P.t("Notion – Explication", ix, gy + 1.12, iw, 1.2, 14, BODY,
-        "Expliquez-la comme à quelqu'un qui découvre le scanner : ce que c'est, à quoi ça sert, "
-        "et pourquoi on en a beaucoup parlé cette année.", lh=105)
-    P.t("Notion – En clair", ix, gy + 2.42, iw, .62, 15, INK, "En clair : la phrase à retenir, sans jargon.", True)
-    P.t("Légende du visuel", gx, 5.95, gw, .4, 11, GREY,
-        "En fond, un sinogramme : les données brutes du scanner, avant que l'ordinateur en fasse une image.")
-    s = P.slide("Un chiffre dominant, trois chiffres d'appui, une notion. Choisissez le chiffre le plus parlant pour "
-                "un public non spécialiste. Le panneau de verre floute le fond : ne le déplacez pas.")
+    P.t("À retenir – Titre", ix, gy + .22, iw, .36, 20, INK, "À retenir", True)
+    P.t("À retenir – Texte", ix, gy + .64, iw, .55, 15, BODY, c["takeaway"])
+    P.t("À retenir – Conclusion", ix, gy + 1.27, iw, .55, 15, INK, c["so_what"], True)
+    s = P.slide("Le flux de lumière illustre le message : il part du premium et s'élargit en descendant en gamme. "
+                "Le panneau de verre floute le fond : ne le déplacez pas.")
     blank = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
     before = len(s.shapes._spTree)
     veil = glass_panel(s, panel, frosted_crop(bg, blank, (0, 0, .02, .02), panel, work / "f.png"))
-    pic = s.shapes._spTree[before]
-    # voile un peu plus dense : le sinogramme est lumineux
-    fill = veil._element.spPr.find(qn("a:solidFill"))[0]
-    fill.set("val", "00126E")
-    fill.find(qn("a:alpha")).set("val", "50000")
     tree = s.shapes._spTree
+    pic = tree[before]
+    fill = veil._element.spPr.find(qn("a:solidFill"))[0]     # voile marine : texte blanc lisible sur le flux
+    fill.set("val", "00126E")
+    fill.find(qn("a:alpha")).set("val", "42000")
     tree.remove(pic), tree.remove(veil._element)
     tree.insert(2, pic), tree.insert(3, veil._element)
 
