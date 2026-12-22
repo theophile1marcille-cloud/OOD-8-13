@@ -406,7 +406,7 @@ def arc(slide, cx, cy, r, a0, a1, on, name):
 
 RIVALS = {"intro": "Six constructeurs, leurs annonces, et ce qu'il faut en comprendre", "source": "", "notes": "",
           "items": [[f"Concurrent {i + 1}", "Produits ou technologies annoncés", "Ce que ça veut dire pour nous",
-                     "où en est l'autorisation", (3, 2, 1, 3, 1, 2)[i]] for i in range(6)]}   # niveau : 0 à 3 arcs pleins
+                     "Où en est l'autorisation", (3, 2, 1, 3, 1, 2)[i]] for i in range(6)]}   # niveau : 0 à 3 arcs pleins
 
 
 def s_rivals(prs, work, _, content):
@@ -420,8 +420,6 @@ def s_rivals(prs, work, _, content):
     w, tops = 3.8, (1.86, 3.6, 5.34)
     P.t("Mode de lecture", cx - .82, cy - .55, 1.64, 1.1, 13, INK, "Plus l'arc est rempli, plus c'est proche de l'hôpital", True,
         anchor="ctr", algn="ctr")
-    P.t("Légende", cx - 2.1, 6.52, 4.2, .56, 10.5, GREY, "1 arc : en développement. 2 arcs : autorisation en attente. "
-        "3 arcs : autorisé ou vendu dans au moins un pays. Vide : peu documenté. On retient le produit le plus avancé.", algn="ctr")
     sectors = []
     for i, (name, news, meaning, status, lvl) in enumerate(c["items"]):
         left, y = i < 3, tops[i % 3]
@@ -431,11 +429,10 @@ def s_rivals(prs, work, _, content):
         P.line(x, y, w)
         P.diag(x + w if left else x, y, ex, ey)
         n = f"Concurrent {i + 1} – "
-        P.t(n + "Nom", x, y + .09, w, .28, 17, INK, name, True)
-        P.t(n + "Annonces", x, y + .38, w, .38, 12, BODY, news)
-        P.t(n + "Ce que ça veut dire", x, y + .82, w, .42, 13, INK, meaning, True)
-        ys = y + (1.29 if len(meaning) > 42 else 1.08)     # le statut remonte si la phrase tient sur une ligne
-        P.t(n + "Statut", x, ys, w, .38, 12, GREY, "Statut : " + status)
+        P.t(n + "Nom", x, y + .13, w, .34, 20, INK, name, True)
+        P.t(n + "Annonce", x, y + .52, w, .26, 14, BODY, news)
+        P.t(n + "Ce que ça veut dire", x, y + .83, w, .28, 15, INK, meaning, True)
+        P.t(n + "Statut", x, y + 1.17, w, .24, 13, GREY, status)
         sectors.append((mid, lvl, name, status))
     s = P.slide((c["notes"] + "\n" if c["notes"] else "") +
                 "Pour changer un statut, cliquez sur l'arc puis Format > Contour : blanc plein, ou blanc transparent à 84 %. "
