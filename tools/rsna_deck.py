@@ -404,42 +404,49 @@ def arc(slide, cx, cy, r, a0, a1, on, name):
     return sh
 
 
-STATUS = {1: "En développement (WIP)", 2: "Autorisation en cours", 3: "Commercialisé"}
+RIVALS = {"intro": "Six constructeurs, leurs annonces, et ce qu'il faut en comprendre", "source": "", "notes": "",
+          "items": [[f"Concurrent {i + 1}", "Produits ou technologies annoncés", "Ce que ça veut dire pour nous",
+                     "où en est l'autorisation", (3, 2, 1, 3, 1, 2)[i]] for i in range(6)]}   # niveau : 0 à 3 arcs pleins
 
 
-def s_rivals(prs, work, *_):
-    """Six annonces autour d'un statif : plus le secteur est rempli, plus le produit est proche de l'hôpital."""
-    cx, cy = SW / 2, 4.32
+def s_rivals(prs, work, _, content):
+    """Six constructeurs autour d'un statif : plus le secteur est rempli, plus le produit est proche de l'hôpital."""
+    c = {**RIVALS, **content.get("rivals", {})}
+    cx, cy = SW / 2, 4.2
     X, Y = cx * PX, cy * PX
     bg = render(work, "rivals", page(studio(X - 40, Y, .72) + DEEP, f"ring({X},{Y},{1.0 * PX},{1.5 * PX},6,72,.5,.4,-.6,.55)"))
-    P = Page(prs, 3, "RSNA – Annonces des concurrents", bg_to_jpeg(bg, work / "rivals.jpg"), "Ce que la concurrence a annoncé",
-             "Six constructeurs, leur nouveauté, et ce qu'il faut en comprendre.")
-    w, tops = 3.55, (1.98, 3.68, 5.38)
+    P = Page(prs, 3, "RSNA – Annonces des concurrents", bg_to_jpeg(bg, work / "rivals.jpg"), "Ce qu'a annoncé la concurrence",
+             c["intro"])
+    w, tops = 3.8, (1.86, 3.6, 5.34)
     P.t("Mode de lecture", cx - .82, cy - .55, 1.64, 1.1, 13, INK, "Plus l'arc est rempli, plus c'est proche de l'hôpital", True,
         anchor="ctr", algn="ctr")
+    P.t("Légende", cx - 2.1, 6.52, 4.2, .56, 10.5, GREY, "1 arc : en développement. 2 arcs : autorisation en attente. "
+        "3 arcs : autorisé ou vendu dans au moins un pays. Vide : peu documenté. On retient le produit le plus avancé.", algn="ctr")
     sectors = []
-    for i in range(6):
+    for i, (name, news, meaning, status, lvl) in enumerate(c["items"]):
         left, y = i < 3, tops[i % 3]
         x = MX if left else SW - MX - w
         mid = {(True, 0): 240, (True, 1): 180, (True, 2): 120, (False, 0): 300, (False, 1): 0, (False, 2): 60}[left, i % 3]
         ex, ey = cx + 2.24 * math.cos(math.radians(mid)), cy + 2.24 * math.sin(math.radians(mid))
         P.line(x, y, w)
         P.diag(x + w if left else x, y, ex, ey)
-        P.t(f"Concurrent {i + 1} – Nom", x, y + .11, w, .3, 17, INK, f"Concurrent {i + 1}", True)
-        P.t(f"Concurrent {i + 1} – Nouveauté", x, y + .43, w, .25, 14, INK, "Nom du produit ou de la technologie")
-        P.t(f"Concurrent {i + 1} – Ce que ça veut dire", x, y + .71, w, .46, 13, GREY,
-            "En clair : l'explication en une phrase, comme à un client.")
-        lvl = (3, 2, 1, 3, 1, 2)[i]
-        P.t(f"Concurrent {i + 1} – Statut", x, y + 1.21, w, .24, 13, INK, STATUS[lvl], True)
-        sectors.append((mid, lvl))
-    s = P.slide("Statut : 1 arc plein = en développement (WIP), 2 = autorisation en cours, 3 = commercialisé. "
+        n = f"Concurrent {i + 1} – "
+        P.t(n + "Nom", x, y + .09, w, .28, 17, INK, name, True)
+        P.t(n + "Annonces", x, y + .38, w, .38, 12, BODY, news)
+        P.t(n + "Ce que ça veut dire", x, y + .82, w, .42, 13, INK, meaning, True)
+        ys = y + (1.29 if len(meaning) > 42 else 1.08)     # le statut remonte si la phrase tient sur une ligne
+        P.t(n + "Statut", x, ys, w, .38, 12, GREY, "Statut : " + status)
+        sectors.append((mid, lvl, name, status))
+    s = P.slide((c["notes"] + "\n" if c["notes"] else "") +
                 "Pour changer un statut, cliquez sur l'arc puis Format > Contour : blanc plein, ou blanc transparent à 84 %. "
                 "Changez aussi le libellé. Chaque affirmation sur un concurrent doit avoir sa source en bas de page.")
-    for i, (mid, lvl) in enumerate(sectors):
+    if c["source"]:
+        next(p for p in s.placeholders if p.name == "Source").text_frame.text = c["source"]
+    for mid, lvl, name, status in sectors:
         arcs = [arc(s, cx, cy, 1.66 + .22 * k, mid - 26, mid + 26, k < lvl, f"Arc {k + 1}") for k in range(3)]
         g = s.shapes.add_group_shape(arcs)
-        g.name = f"Concurrent {i + 1} – Jauge de statut"
-        g._element.nvGrpSpPr.cNvPr.set("descr", f"Statut : {STATUS[lvl]}")
+        g.name = f"{name} – Jauge de statut"
+        g._element.nvGrpSpPr.cNvPr.set("descr", f"Statut : {status}")
 
 
 def s_answers(prs, work, ims, _):
@@ -552,7 +559,7 @@ def s_lexicon(prs, work, _, content):
         picture_behind(s, f, (MX + (i % 4) * (dw + gap), ys[i // 4], dw, dh), f"Dessin {i + 1}", f"Illustration de la notion {i + 1}")
 
 
-def build(photos, out, font, content):
+def build(photos, out, font, content, only=None):
     ims = [load_product(photos / f"produit{i}.png") for i in (1, 2, 3)]
     ims = [im.crop(im.getchannel("A").point(lambda v: 255 * (v > 90)).getbbox()) for im in ims]
     prs = Presentation()
@@ -568,9 +575,10 @@ def build(photos, out, font, content):
     sp(m, 900, "Mention", MX, FOOT_Y + .13, 7, .14, 7, LIGHT, prompt="Philips internal use only · © 2026 Koninklijke Philips N.V.")
     sp(m, 901, "Logo (remplacer par le logo officiel)", SW - MX - 2, FOOT_Y + .02, 2, .24, 12, INK, True, prompt="PHILIPS", algn="r")
     with tempfile.TemporaryDirectory() as d:
-        for f in (s_agenda, s_glance, s_trends, s_rivals, s_answers, s_lexicon):
+        slides = (s_agenda, s_glance, s_trends, s_rivals, s_answers, s_lexicon)
+        for f in slides[only - 1:only] if only else slides:
             f(prs, Path(d), ims, content)
-        for lay in list(prs.slide_layouts)[6:]:
+        for lay in [la for la in prs.slide_layouts if not la.used_by_slides]:
             prs.slide_layouts.remove(lay)
         out.parent.mkdir(parents=True, exist_ok=True)
         prs.save(out)
@@ -583,6 +591,7 @@ if __name__ == "__main__":
     ap.add_argument("--out", default=str(ROOT / "livrables/RSNA_2026_Deck_Template.pptx"))
     ap.add_argument("--font", default="Neue Frutiger World")
     ap.add_argument("--content", default=str(ROOT / "livrables/rsna_contenu.json"))
+    ap.add_argument("--only", type=int, choices=range(1, 7), help="ne sortir qu'une slide")
     a = ap.parse_args()
     c = Path(a.content)                          # textes réels : fichier local, jamais versionné
-    print(build(Path(a.photos), Path(a.out), a.font, {"photos": a.photos, **(json.loads(c.read_text()) if c.exists() else {})}))
+    print(build(Path(a.photos), Path(a.out), a.font, {"photos": a.photos, **(json.loads(c.read_text()) if c.exists() else {})}, a.only))
