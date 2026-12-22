@@ -447,57 +447,60 @@ def s_rivals(prs, work, _, content):
 
 
 ANSWERS = {"intro": "Quatre réponses à avoir en tête, produit ou technologie", "source": "",
-           # visuel (1 à 3 = photo du produit, "d1" à "d8" = dessin du lexique), annonce visée, nom, argument, phrase
-           # deux lignes de suite avec le même visuel partagent une grande photo
-           "items": [[v, "Face à : l'annonce du concurrent", n, "Notre avantage, expliqué simplement et avec un exemple.",
-                      "« La phrase à dire au client. »"]
-                     for v, n in ((2, "Produit ou techno"), (2, "Produit ou techno"), ("d4", "Technologie"), (1, "Produit"))]}
+           # visuel : 1 à 3 = photo du produit, "onde" = la lumière dessine le signal ; annonce visée, nom, argument, phrase
+           # deux colonnes de suite avec le même produit partagent une grande photo
+           "items": [[v, "Face à : l'annonce", n, "Notre avantage, expliqué simplement.", "« La phrase à dire au client. »"]
+                     for v, n in ((2, "Produit ou techno"), (2, "Produit ou techno"), ("onde", "Technologie"), (1, "Produit"))]}
 
 
 def s_answers(prs, work, ims, content):
-    """Quatre réponses ; chaque faisceau part de ce qui répond : un produit ou une technologie."""
+    """Une scène de studio : produits posés au sol, un seul rayon de lumière les relie et dessine la technologie."""
     c = {**ANSWERS, **content.get("answers", {})}
-    y0, bh, st, bx = 1.88, 1.16, 1.28, 3.85
-    items, pics, origins, shades = c["items"], [], [], ""
-    draws = drawings(work) if any(isinstance(it[0], str) for it in items) else []
-    i = 0
-    while i < len(items):
+    items, cw, floor, ray = c["items"], 2.8, 4.5, 3.12
+    step = (CW - cw) / 3
+    pics, shades, glow, wave, i = [], "", "", [], 0
+    while i < 4:
         v, n = items[i][0], 1
-        while i + n < len(items) and items[i + n][0] == v:
+        while i + n < 4 and items[i + n][0] == v:
             n += 1
-        t, h = y0 + i * st, bh + (n - 1) * st
-        photo = isinstance(v, int)
-        im = ims[v - 1] if photo else Image.open(draws[int(v[1:]) - 1])
-        r = fit(im, (MX - (.25 if n > 1 else 0), t, 2.95 if n > 1 else 2.35, h) if photo else (MX, t + .1, 2.35, h - .2))
-        pics.append((i, v, im, r))
-        shades += shadow(r) if photo else ""
-        origins += [(r[0] + (.72 if photo else .97) * r[2], r[1] + .48 * r[3])] * n
+        x, w = MX + i * step, cw + (n - 1) * step
+        if v == "onde":
+            wave.append([x * PX, (x + cw) * PX])
+        else:
+            h = 2.56 if n > 1 else 2.0
+            r = fit(ims[v - 1], (x, floor - h, w, h))
+            r = (r[0], floor - r[3], r[2], r[3])
+            pics.append((i, v, r))
+            shades += shadow(r)
+            mx, my = (r[0] + r[2] / 2) * PX, (r[1] + r[3] * .5) * PX
+            glow += light(mx, my, r[2] * 230, r[3] * 210, "#2f6bff", 90, .85) + light(mx + 30, my, r[2] * 110, r[3] * 110, "#cfe0ff", 80, .5)
         i += n
     js = f"""
-const O={json.dumps([[a * PX, b * PX] for a, b in origins])};g.lineWidth=1.2;
-O.forEach((o,i)=>{{const t=({y0}+i*{st})*144,b=t+{bh}*144,X={bx}*144;
-  let f=g.createLinearGradient(o[0],0,1920,0);
-  f.addColorStop(0,'rgba(225,236,255,.9)');f.addColorStop(.12,'rgba(120,165,255,.6)');f.addColorStop(.3,'rgba(62,112,240,.48)');f.addColorStop(1,'rgba(30,80,215,.14)');
-  g.fillStyle=f;g.beginPath();g.moveTo(...o);g.lineTo(X,t);g.lineTo(1920,t);g.lineTo(1920,b);g.lineTo(X,b);g.closePath();g.fill();
-  f=g.createLinearGradient(o[0],0,1920,0);f.addColorStop(0,'rgba(255,255,255,.8)');f.addColorStop(.4,'rgba(255,255,255,.4)');f.addColorStop(1,'rgba(255,255,255,.05)');
-  g.strokeStyle=f;for(const e of [t,b]){{g.beginPath();g.moveTo(...o);g.lineTo(X,e);g.lineTo(1920,e);g.stroke();}}}});"""
-    glow = "".join(light(1.75 * PX, (y0 + i * st + bh / 2) * PX, 420, 200, "#3f78ff", 60, .75) for i in range(4))
-    bg = render(work, "answers", page(light(260, 640, 900, 1000, "#0B3FC4", 140, .7) + DEEP + glow + shades, js))
+const Y={ray * PX},A=62,W={json.dumps(wave)};
+const path=()=>{{g.beginPath();g.moveTo(0,Y);for(const [a,b] of W){{const n=4,s=(b-a)/(2*n);g.lineTo(a,Y);
+  for(let k=0;k<2*n;k++){{const y=Y+(k%2?A:-A),x=a+k*s;g.lineTo(x,y);g.lineTo(x+s,y)}}g.lineTo(b,Y)}}g.lineTo(1920,Y)}};
+g.lineJoin='round';
+const f=g.createLinearGradient(0,0,1920,0);f.addColorStop(0,'rgba(170,200,255,.1)');f.addColorStop(.3,'rgba(215,230,255,.6)');f.addColorStop(.55,'#fff');f.addColorStop(.75,'#fff');f.addColorStop(1,'rgba(170,200,255,.15)');
+g.strokeStyle=f;for(const [w,b,o] of [[7,46,.35],[3.5,18,.6],[1.8,0,1]]){{g.globalAlpha=o;g.lineWidth=w;g.shadowColor='#8fb6ff';g.shadowBlur=b*2;path();g.stroke()}}g.globalAlpha=1;g.shadowBlur=0;"""
+    ground = (f'<div style="position:absolute;left:0;right:0;top:{(floor - .16) * PX}px;bottom:0;'
+              'background:linear-gradient(180deg,rgba(0,8,60,0),rgba(0,8,60,.6) 14%,rgba(0,8,60,.82))"></div>')
+    bg = render(work, "answers", page(glow + ground + shades, js))
     P = Page(prs, 4, "RSNA – Comment répondre", bg_to_jpeg(bg, work / "answers.jpg"), "Comment répondre à la concurrence", c["intro"])
-    for i, (_, face, name, arg, say) in enumerate(c["items"]):
-        t = y0 + i * st
-        P.t(f"Réponse {i + 1} – Face à", 4.1, t + .22, 3.3, .24, 13, GREY, face)
-        P.t(f"Réponse {i + 1} – Nom", 4.1, t + .48, 3.3, .42, 22, INK, name, True)
-        P.t(f"Réponse {i + 1} – Argument", 7.6, t + .22, SW - MX - 7.6, .28, 15, BODY, arg)
-        P.t(f"Réponse {i + 1} – À dire", 7.6, t + .6, SW - MX - 7.6, .3, 16, INK, say, True)
-    s = P.slide("Chaque faisceau part de ce qui répond : un produit ou une technologie. Pour changer un visuel : clic droit > "
-                "Changer l'image.")
+    for i, (_, face, name, arg, say) in enumerate(items):
+        x, n = MX + i * step, f"Réponse {i + 1} – "
+        P.line(x, 4.9, cw)
+        P.t(n + "Face à", x, 5.02, cw, .24, 12, GREY, face)
+        P.t(n + "Nom", x, 5.27, cw, .36, 20, INK, name, True)
+        P.t(n + "Argument", x, 5.73, cw, .46, 13, BODY, arg)
+        P.t(n + "À dire", x, 6.3, cw, .5, 14, INK, say, True)
+    s = P.slide("De gauche à droite, quatre réponses : l'annonce visée, ce qu'on met en avant, l'argument, la phrase à dire. "
+                "Pour changer une photo : clic droit > Changer l'image. Le rayon de lumière fait partie du fond.")
     if c["source"]:
         next(p for p in s.placeholders if p.name == "Source").text_frame.text = c["source"]
-    for i, v, im, r in pics:
+    for i, v, r in pics:
         f = work / f"rep{i}.png"
-        im.save(f)
-        picture_behind(s, f, r, f"Réponse {i + 1} – Visuel", "Scanner Philips" if isinstance(v, int) else "Illustration de la technologie")
+        ims[v - 1].save(f)
+        picture_behind(s, f, r, f"Réponse {i + 1} – Photo", "Scanner Philips")
 
 
 # 8 dessins au trait de lumière, 403 x 158 px, reliés par un même rayon à mi-hauteur
