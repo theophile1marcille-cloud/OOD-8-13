@@ -446,29 +446,33 @@ def s_rivals(prs, work, _, content):
         g._element.nvGrpSpPr.cNvPr.set("descr", f"Statut : {status}")
 
 
-ANSWERS = {"intro": "À chaque annonce sa réponse, dans la bonne gamme", "source": "",
-           # produits montrés (1 à 3, un ou plusieurs), annonce visée, nom, argument, phrase
-           "items": [[p, "Face à : l'annonce du concurrent", n, "Notre avantage, expliqué simplement et avec un exemple.",
+ANSWERS = {"intro": "Quatre réponses à avoir en tête, produit ou technologie", "source": "",
+           # visuel (1 à 3 = photo du produit, "d1" à "d8" = dessin du lexique), annonce visée, nom, argument, phrase
+           # deux lignes de suite avec le même visuel partagent une grande photo
+           "items": [[v, "Face à : l'annonce du concurrent", n, "Notre avantage, expliqué simplement et avec un exemple.",
                       "« La phrase à dire au client. »"]
-                     for p, n in (([1], "Produit 1"), ([2], "Produit 2"), ([3], "Produit 3"), ([1, 2, 3], "Toute la gamme"))]}
+                     for v, n in ((2, "Produit ou techno"), (2, "Produit ou techno"), ("d4", "Technologie"), (1, "Produit"))]}
 
 
 def s_answers(prs, work, ims, content):
-    """Quatre réponses ; chaque faisceau part du produit qui répond, pas toujours le même."""
+    """Quatre réponses ; chaque faisceau part de ce qui répond : un produit ou une technologie."""
     c = {**ANSWERS, **content.get("answers", {})}
     y0, bh, st, bx = 1.88, 1.16, 1.28, 3.85
-    pics, origins, shades = [], [], ""
-    for i, (prods, *_) in enumerate(c["items"]):
-        t = y0 + i * st
-        n = len(prods)
-        for k, p in enumerate(prods):
-            im = ims[p - 1]
-            box = (MX, t - .04, 2.35, bh + .08) if n == 1 else (MX - .1 + k * 2.5 / n, t + .2, 2.5 / n + .12, bh - .3)
-            r = fit(im, box)
-            pics.append((i, p, r))
-            shades += shadow(r)
-        x, y, w, h = r
-        origins.append((x + .72 * w, y + .48 * h))
+    items, pics, origins, shades = c["items"], [], [], ""
+    draws = drawings(work) if any(isinstance(it[0], str) for it in items) else []
+    i = 0
+    while i < len(items):
+        v, n = items[i][0], 1
+        while i + n < len(items) and items[i + n][0] == v:
+            n += 1
+        t, h = y0 + i * st, bh + (n - 1) * st
+        photo = isinstance(v, int)
+        im = ims[v - 1] if photo else Image.open(draws[int(v[1:]) - 1])
+        r = fit(im, (MX - (.25 if n > 1 else 0), t, 2.95 if n > 1 else 2.35, h) if photo else (MX, t + .1, 2.35, h - .2))
+        pics.append((i, v, im, r))
+        shades += shadow(r) if photo else ""
+        origins += [(r[0] + (.72 if photo else .97) * r[2], r[1] + .48 * r[3])] * n
+        i += n
     js = f"""
 const O={json.dumps([[a * PX, b * PX] for a, b in origins])};g.lineWidth=1.2;
 O.forEach((o,i)=>{{const t=({y0}+i*{st})*144,b=t+{bh}*144,X={bx}*144;
@@ -486,14 +490,14 @@ O.forEach((o,i)=>{{const t=({y0}+i*{st})*144,b=t+{bh}*144,X={bx}*144;
         P.t(f"Réponse {i + 1} – Nom", 4.1, t + .48, 3.3, .42, 22, INK, name, True)
         P.t(f"Réponse {i + 1} – Argument", 7.6, t + .22, SW - MX - 7.6, .28, 15, BODY, arg)
         P.t(f"Réponse {i + 1} – À dire", 7.6, t + .6, SW - MX - 7.6, .3, 16, INK, say, True)
-    s = P.slide("Chaque faisceau part du produit qui répond. Pour changer de produit sur une ligne : clic droit sur la photo > "
-                "Changer l'image, ou copier la photo d'une autre ligne. Un même produit peut servir deux fois.")
+    s = P.slide("Chaque faisceau part de ce qui répond : un produit ou une technologie. Pour changer un visuel : clic droit > "
+                "Changer l'image.")
     if c["source"]:
         next(p for p in s.placeholders if p.name == "Source").text_frame.text = c["source"]
-    for i, p, r in pics:
-        f = work / f"p{p}.png"
-        ims[p - 1].save(f)
-        picture_behind(s, f, r, f"Réponse {i + 1} – Photo produit {p}", f"Scanner Philips, produit {p}")
+    for i, v, im, r in pics:
+        f = work / f"rep{i}.png"
+        im.save(f)
+        picture_behind(s, f, r, f"Réponse {i + 1} – Visuel", "Scanner Philips" if isinstance(v, int) else "Illustration de la technologie")
 
 
 # 8 dessins au trait de lumière, 403 x 158 px, reliés par un même rayon à mi-hauteur
