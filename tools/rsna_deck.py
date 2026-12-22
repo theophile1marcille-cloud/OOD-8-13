@@ -12,7 +12,7 @@
 - Aucune donnée de marché ni de produit dans ce script : textes d'exemple uniquement.
   Les définitions du lexique sont génériques et restent à valider.
 """
-import argparse, hashlib, os, re, shutil, subprocess, tempfile
+import argparse, hashlib, json, math, os, re, shutil, subprocess, tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -20,8 +20,7 @@ from lxml import etree
 from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
 
@@ -117,8 +116,8 @@ def shadow(rect):
     return SHADOW.format(x=x + w * .04, y=y + h - 26, w=w * .94, h=46)
 
 
-def render(work, name, html, size=(1920, 1080)):
-    (work / "render.js").write_text(RENDER_JS)
+def render(work, name, html, size=(1920, 1080), clear_bg=False):
+    (work / "render.js").write_text(RENDER_JS.replace("type: 'png'", "type: 'png', omitBackground: true") if clear_bg else RENDER_JS)
     (work / f"{name}.html").write_text(html)
     out = work / f"{name}.png"
     cache = os.environ.get("RSNA_CACHE")         # facultatif : dossier où garder les rendus entre deux essais
@@ -199,6 +198,17 @@ class Page:
     def line(self, x, y, w, hero=False, name="Filet"):
         hairline(_Shapes(self.layout), x, y, w, name=name, alpha=1.0 if hero else .32, weight=1.75 if hero else .75)
 
+    def diag(self, x1, y1, x2, y2):
+        from pptx.shapes.connector import Connector
+        id_ = 500 + len(self.tree)
+        el = self.tree.add_cxnSp(id_, "Repère", MSO_CONNECTOR.STRAIGHT, Inches(min(x1, x2)), Inches(min(y1, y2)),
+                                 Inches(abs(x2 - x1)), Inches(abs(y2 - y1)), x2 < x1, y2 < y1)
+        c = Connector(el, None)
+        c.line.width = Pt(.75)
+        c.line.color.rgb = RGBColor(255, 255, 255)
+        etree.SubElement(c.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", "32000")
+        el.remove(el.find(qn("p:style")))
+
     def slide(self, notes):
         s = self.prs.slides.add_slide(self.layout)
         by = {p.placeholder_format.idx: p for p in s.placeholders}
@@ -260,7 +270,7 @@ def scrim(slide, rect, name):
 
 
 # ------------------------------------------------------------------ slides
-def s_agenda(prs, work, _):
+def s_agenda(prs, work, *_):
     bg = render(work, "agenda", page(studio(1590, 560, 1.0) + DEEP,
                                      "ring(1600,560,215,640,17,84,.95,.55,-.65,1)", extra=FLOOR))
     P = Page(prs, 0, "RSNA – Au programme", bg_to_jpeg(bg, work / "agenda.jpg"), "Au programme",
@@ -282,7 +292,7 @@ def s_agenda(prs, work, _):
             "Si le nombre d'éléments change, changez le chiffre.")
 
 
-def s_glance(prs, work, _):
+def s_glance(prs, work, *_):
     bg = render(work, "glance", page(light(1500, 420, 900, 900, "#0B3FC4", 150, .7) + DEEP, "sino(900,1020,1080,.42)", extra=FLOOR))
     P = Page(prs, 1, "RSNA – En un coup d'œil", bg_to_jpeg(bg, work / "glance.jpg"), "RSNA 2026 en un coup d'œil",
              "Le grand rendez-vous de la radiologie, à Chicago.")
@@ -318,7 +328,7 @@ def s_glance(prs, work, _):
     tree.insert(2, pic), tree.insert(3, veil._element)
 
 
-def s_trends(prs, work, _):
+def s_trends(prs, work, *_):
     bg = render(work, "trends", page(light(1500, 1000, 1100, 500, "#0B3FC4", 150, .45) + DEEP))
     ha = 2.92
     ra, rb = (0, 1.86, 7.5, ha), (7.6, 1.86, SW - 7.6, ha)
@@ -351,144 +361,173 @@ def s_trends(prs, work, _):
                 scrim(s, (rb[0], rb[1] + .5, rb[2], ha - .5), "Voile tendance 2"))
 
 
-STATUS = [("●", "Commercialisé"), ("◐", "Autorisation en cours"), ("○", "Annoncé, pas encore vendu")]
+def arc(slide, cx, cy, r, a0, a1, on, name):
+    """Arc natif (degrés, 0 = droite, sens horaire)."""
+    sh = slide.shapes.add_shape(MSO_SHAPE.ARC, Inches(cx - r), Inches(cy - r), Inches(2 * r), Inches(2 * r))
+    sh.name = name
+    av = sh._element.spPr.find(qn("a:prstGeom")).find(qn("a:avLst"))
+    for old in list(av):
+        av.remove(old)
+    for k, v in (("adj1", a0), ("adj2", a1)):
+        etree.SubElement(av, qn("a:gd"), name=k, fmla=f"val {round(v % 360 * 60000)}")
+    sh.fill.background()
+    sh.line.width = Pt(9)
+    sh.line.color.rgb = RGBColor(255, 255, 255)
+    if not on:
+        etree.SubElement(sh.line._get_or_add_ln().find(qn("a:solidFill"))[0], qn("a:alpha")).set("val", "16000")
+    sh.shadow.inherit = False
+    return sh
 
 
-def s_rivals(prs, work, _):
-    cols = [2.0, 3.55, 4.25, CW - 9.8]
-    bx = (MX + cols[0] + cols[1]) * PX
-    beam = (f'<div style="position:absolute;left:{bx - 40}px;top:285px;width:{cols[2] * PX + 40}px;height:760px;'
-            'background:linear-gradient(180deg,rgba(60,115,245,.60),rgba(20,75,215,.50) 45%,rgba(11,63,196,.18));'
-            'filter:blur(46px)"></div>')
-    bg = render(work, "rivals", page(beam))
+STATUS = {1: "En développement (WIP)", 2: "Autorisation en cours", 3: "Commercialisé"}
+
+
+def s_rivals(prs, work, *_):
+    """Six annonces autour d'un statif : plus le secteur est rempli, plus le produit est proche de l'hôpital."""
+    cx, cy = SW / 2, 4.32
+    X, Y = cx * PX, cy * PX
+    bg = render(work, "rivals", page(studio(X - 40, Y, .72) + DEEP, f"ring({X},{Y},{1.0 * PX},{1.5 * PX},6,72,.5,.4,-.6,.55)"))
     P = Page(prs, 3, "RSNA – Annonces des concurrents", bg_to_jpeg(bg, work / "rivals.jpg"), "Ce que la concurrence a annoncé",
              "Six constructeurs, leur nouveauté, et ce qu'il faut en comprendre.")
-    s = P.slide("Tableau natif : cliquez dans une cellule pour écrire. Statut : copiez le rond et le libellé depuis la "
-                "légende sous le tableau. Chaque affirmation sur un concurrent doit avoir sa source en bas de page.")
-    hh, rh = .36, .73
-    gf = s.shapes.add_table(7, 4, Inches(MX), Inches(1.86), Inches(CW), Inches(hh + 6 * rh))
-    gf.name = "Tableau des annonces"
-    tbl = gf.table
-    tp = tbl._tbl.tblPr
-    for k in list(tp.attrib):
-        del tp.attrib[k]
-    tp.set("firstRow", "1")
-    tp.find(qn("a:tableStyleId")).text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"  # sans style ni quadrillage
-    for c, w in zip(tbl.columns, cols):
-        c.width = Inches(w)
-    for r, h in zip(tbl.rows, [hh] + [rh] * 6):
-        r.height = Inches(h)
-
-    def cell(r, c, paras, anchor=MSO_ANCHOR.MIDDLE):
-        ce = tbl.cell(r, c)
-        ce.vertical_anchor = anchor
-        ce.margin_left, ce.margin_right = Inches(0 if c == 0 else .14), Inches(.14)
-        ce.margin_top = ce.margin_bottom = Inches(.04)
-        tf = ce.text_frame
-        for k, runs in enumerate(paras):
-            p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
-            for text, size, color, bold, font in runs:
-                q = p.add_run()
-                q.text, q.font.size, q.font.bold = text, Pt(size), bold
-                q.font.color.rgb = RGBColor.from_string(color)
-                if font:
-                    q.font.name = font
-                    etree.SubElement(q.font._element, qn("a:ea")).set("typeface", font)
-        pr = ce._tc.get_or_add_tcPr()
-        for k, tag in enumerate(("a:lnL", "a:lnR", "a:lnT", "a:lnB")):
-            on = tag == "a:lnB" and r < 6
-            pr.insert(k, etree.fromstring(
-                f'<{tag} {NS} w="{9525 if on else 0}">' + (f'<a:solidFill><a:srgbClr val="{"A9B4E0" if r == 0 else "4A5CB0"}"/></a:solidFill>' if on else "<a:noFill/>") + f"</{tag}>"))
-
-    for c, h in enumerate(["Constructeur", "Ce qu'il a présenté", "Ce que ça veut dire", "Où ça en est"]):
-        cell(0, c, [[(h, 12, INK if c == 2 else GREY, c == 2, None)]])
+    w, tops = 3.55, (1.98, 3.68, 5.38)
+    P.t("Mode de lecture", cx - .82, cy - .55, 1.64, 1.1, 13, INK, "Plus l'arc est rempli, plus c'est proche de l'hôpital", True,
+        anchor="ctr", algn="ctr")
+    sectors = []
     for i in range(6):
-        g, lab = STATUS[(0, 0, 1, 2, 0, 2)[i]]
-        cell(i + 1, 0, [[(f"Concurrent {i + 1}", 16, INK, True, None)]])
-        cell(i + 1, 1, [[("Nom de la nouveauté", 14, INK, False, None)],
-                        [("Produit" if i % 2 == 0 else "Technologie", 12, LIGHT, False, None)]])
-        cell(i + 1, 2, [[("L'explication en une phrase, comme si vous la racontiez à un client.", 14, INK, False, None)]])
-        cell(i + 1, 3, [[(g + "  ", 13, INK, False, "Segoe UI Symbol"), (lab.split(",")[0], 13, INK, False, None)]])
-    lg = s.shapes.add_textbox(Inches(MX), Inches(6.72), Inches(CW), Inches(.24))
-    lg.name = "Légende des statuts"
-    tf = lg.text_frame
-    tf.word_wrap = True
-    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
-    for k, (g, lab) in enumerate(STATUS):
-        for text, font in ((g + "  ", "Segoe UI Symbol"), (lab + ("          " if k < 2 else ""), None)):
-            q = tf.paragraphs[0].add_run()
-            q.text, q.font.size = text, Pt(11)
-            q.font.color.rgb = RGBColor.from_string(GREY)
-            if font:
-                q.font.name = font
-                etree.SubElement(q.font._element, qn("a:ea")).set("typeface", font)
+        left, y = i < 3, tops[i % 3]
+        x = MX if left else SW - MX - w
+        mid = {(True, 0): 240, (True, 1): 180, (True, 2): 120, (False, 0): 300, (False, 1): 0, (False, 2): 60}[left, i % 3]
+        ex, ey = cx + 2.24 * math.cos(math.radians(mid)), cy + 2.24 * math.sin(math.radians(mid))
+        P.line(x, y, w)
+        P.diag(x + w if left else x, y, ex, ey)
+        P.t(f"Concurrent {i + 1} – Nom", x, y + .11, w, .3, 17, INK, f"Concurrent {i + 1}", True)
+        P.t(f"Concurrent {i + 1} – Nouveauté", x, y + .43, w, .25, 14, INK, "Nom du produit ou de la technologie")
+        P.t(f"Concurrent {i + 1} – Ce que ça veut dire", x, y + .71, w, .46, 13, GREY,
+            "En clair : l'explication en une phrase, comme à un client.")
+        lvl = (3, 2, 1, 3, 1, 2)[i]
+        P.t(f"Concurrent {i + 1} – Statut", x, y + 1.21, w, .24, 13, INK, STATUS[lvl], True)
+        sectors.append((mid, lvl))
+    s = P.slide("Statut : 1 arc plein = en développement (WIP), 2 = autorisation en cours, 3 = commercialisé. "
+                "Pour changer un statut, cliquez sur l'arc puis Format > Contour : blanc plein, ou blanc transparent à 84 %. "
+                "Changez aussi le libellé. Chaque affirmation sur un concurrent doit avoir sa source en bas de page.")
+    for i, (mid, lvl) in enumerate(sectors):
+        arcs = [arc(s, cx, cy, 1.66 + .22 * k, mid - 26, mid + 26, k < lvl, f"Arc {k + 1}") for k in range(3)]
+        g = s.shapes.add_group_shape(arcs)
+        g.name = f"Concurrent {i + 1} – Jauge de statut"
+        g._element.nvGrpSpPr.cNvPr.set("descr", f"Statut : {STATUS[lvl]}")
 
 
-def s_answers(prs, work, ims):
-    rect = fit(ims[2], (4.15, 2.1, 4.85, 3.75))
-    bg = render(work, "answers", page(studio(980, 560, .95) + DEEP + shadow(rect)))
+def s_answers(prs, work, ims, _):
+    """La machine projette quatre faisceaux : une réponse par faisceau."""
+    rect = fit(ims[2], (.3, 2.35, 5.0, 4.0))
+    x, y, w, h = rect
+    ox, oy = x + .765 * w, y + .52 * h
+    y0, bh, st, bx = 1.95, 1.1, 1.235, 6.15
+    js = f"""
+const O=[{ox * PX},{oy * PX}];g.lineWidth=1.2;g.beginPath();g.rect(O[0]+80,0,1920,1080);g.clip();
+for(let i=0;i<4;i++){{const t=({y0}+i*{st})*144,b=t+{bh}*144,X={bx}*144;
+  let f=g.createLinearGradient(O[0],0,1920,0);
+  f.addColorStop(0,'rgba(225,236,255,.95)');f.addColorStop(.16,'rgba(120,165,255,.62)');f.addColorStop(.34,'rgba(62,112,240,.50)');f.addColorStop(1,'rgba(30,80,215,.16)');
+  g.fillStyle=f;g.beginPath();g.moveTo(...O);g.lineTo(X,t);g.lineTo(1920,t);g.lineTo(1920,b);g.lineTo(X,b);g.closePath();g.fill();
+  f=g.createLinearGradient(O[0],0,1920,0);f.addColorStop(0,'rgba(255,255,255,.9)');f.addColorStop(.5,'rgba(255,255,255,.45)');f.addColorStop(1,'rgba(255,255,255,.05)');
+  g.strokeStyle=f;for(const e of [t,b]){{g.beginPath();g.moveTo(...O);g.lineTo(X,e);g.lineTo(1920,e);g.stroke();}}}}"""
+    bg = render(work, "answers", page(studio(ox * PX - 60, oy * PX, .8) + DEEP + shadow(rect), js))
     P = Page(prs, 4, "RSNA – Comment répondre", bg_to_jpeg(bg, work / "answers.jpg"), "Comment répondre à la concurrence",
-             "Quatre points forts à avoir en tête, produit ou technologie.")
-    w = 3.3
-    for i, (x, y) in enumerate([(MX, 2.0), (SW - MX - w, 2.0), (MX, 4.5), (SW - MX - w, 4.5)]):
-        P.line(x, y, w, hero=True)
-        P.t(f"Réponse {i + 1} – Nom", x, y + .15, w, .4, 21, INK, "Produit ou techno", True)
-        P.t(f"Réponse {i + 1} – Face à", x, y + .57, w, .25, 13, GREY, "Face à : l'annonce du concurrent")
-        P.t(f"Réponse {i + 1} – Argument", x, y + .92, w, .68, 14, BODY, "Notre avantage, expliqué simplement et avec un exemple concret.")
-        P.t(f"Réponse {i + 1} – À dire", x, y + 1.64, w, .5, 14, INK, "« La phrase à dire au client. »", True)
-    s = P.slide("Pour chaque point : ce qu'on met en avant, l'annonce à laquelle ça répond, l'argument, puis la phrase à dire. "
+             "Quatre réponses à avoir en tête, produit ou technologie.")
+    for i in range(4):
+        t = y0 + i * st
+        P.t(f"Réponse {i + 1} – Face à", 6.4, t + .2, 2.75, .24, 13, GREY, "Face à : l'annonce")
+        P.t(f"Réponse {i + 1} – Nom", 6.4, t + .46, 2.75, .42, 21, INK, "Produit ou techno", True)
+        P.t(f"Réponse {i + 1} – Argument", 9.35, t + .13, 3.5, .46, 13, BODY, "Notre avantage, expliqué simplement et avec un exemple.")
+        P.t(f"Réponse {i + 1} – À dire", 9.35, t + .7, 3.5, .26, 14, INK, "« La phrase à dire au client. »", True)
+    s = P.slide("Chaque faisceau est une réponse : l'annonce visée, ce qu'on met en avant, l'argument, la phrase à dire. "
                 "Photo remplaçable : clic droit > Changer l'image.")
     f = work / "p3.png"
     ims[2].save(f)
     picture_behind(s, f, rect, "Photo produit", "Scanner Philips")
 
 
-LEXICON = [
-    ("Statif", "Le grand anneau du scanner. À l'intérieur, le tube et les détecteurs tournent autour du patient."),
-    ("Tube à rayons X", "La source des rayons X. Plus il est puissant et endurant, plus on enchaîne les examens."),
-    ("Détecteur", "Il capte les rayons qui ont traversé le corps et les transforme en signal, puis en image."),
-    ("Dose", "La quantité de rayons X reçue par le patient. On cherche la plus faible qui donne une image utile."),
-    ("Imagerie spectrale", "Elle distingue les énergies des rayons X et donne des indices sur la composition des tissus."),
-    ("Comptage photonique", "Le détecteur compte les photons un par un et mesure leur énergie. On dit aussi PCCT."),
-    ("Reconstruction", "Le calcul qui transforme les données brutes en images. L'IA aide à en réduire le bruit."),
-    ("Résolution", "Spatiale : le plus petit détail visible. Temporelle : la capacité à figer un organe qui bouge."),
-]
+# 8 dessins au trait de lumière, 403 x 158 px, reliés par un même rayon à mi-hauteur
+DRAW = """
+const E=['#ffffff','#8fe3ff','#b9a8ff','#6f97ff'],W=403,H=158,M=79;
+const glow=(c,b)=>{g.shadowColor=c;g.shadowBlur=b*2};
+const L=(x1,y1,x2,y2,c,w,b=8)=>{glow(c,b);g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke();g.shadowBlur=0};
+const D=(x,y,r,c,b=9)=>{glow(c,b);g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill();g.shadowBlur=0};
+const Q=(x,y,w,h,c,b=0)=>{if(b)glow(c,b);g.fillStyle=c;g.fillRect(x,y,w,h);g.shadowBlur=0};
+const spiral=(x,y)=>{const r=Math.hypot(x,y),a=Math.atan2(y,x);let v=0;for(let k=0;k<3;k++){const R=9+(a+Math.PI)*3.1+k*19.5;if(R<62)v=Math.max(v,Math.exp(-((r-R)**2)/14))}return v};
+const T=[
+()=>{ // photons comptés un par un
+  const n=[3,5,2,6,4],e=[1,0,2,3,1];
+  for(let r=0;r<5;r++){const y=19+r*30;for(let k=0;k<6;k++){const x=14+k*37+((r*53)%31);if(x<222)D(x,y,3.6,E[(r*2+k)%4])}
+    Q(246,y-12,20,24,'rgba(190,210,255,.30)');Q(249,y-9,14,18,'#fff',7);
+    for(let k=0;k<n[r];k++)Q(284+k*15,y-9,4,18,E[e[r]],3)}},
+()=>{ // un rayon, plusieurs énergies
+  L(0,M,150,M,'#fff',7,14);
+  [[16,2],[58,0],[100,1],[142,3]].forEach(([y,c])=>{const f=g.createLinearGradient(150,0,W,0);f.addColorStop(0,'#fff');f.addColorStop(.35,E[c]);f.addColorStop(1,E[c]);
+    glow(E[c],10);g.fillStyle=f;g.beginPath();g.moveTo(150,M-3);g.lineTo(W,y-7);g.lineTo(W,y+7);g.lineTo(150,M+3);g.fill();g.shadowBlur=0});D(150,M,9,'#fff',16)},
+()=>{ // chaque examen contient toutes les énergies
+  for(let k=0;k<9;k++){const x=16+k*44;[1,0,2].forEach((c,j)=>{Q(x,24+j*38,20,34,E[c],7)})}},
+()=>{ // deux tensions en alternance
+  const p=50;for(let k=0;k<8;k++){const x=2+k*p,hi=k%2;L(x+3,hi?28:130,x+p-3,hi?28:130,hi?'#fff':E[2],6,12);
+    if(k<7)L(x+p,31,x+p,127,'rgba(200,215,255,.55)',1.3,2)}},
+()=>{ // même détail, gros pixels puis pixels fins
+  for(const [x0,q] of [[76,17],[318,3]])for(let y=-68;y<68;y+=q)for(let x=-68;x<68;x+=q){let v=0,n=0;for(let a=.17;a<1;a+=.33)for(let b=.17;b<1;b+=.33){v+=spiral(x+a*q,y+b*q);n++}
+    v/=n;Q(x0+x,M+y,q-(q>5?1.5:.2),q-(q>5?1.5:.2),`rgba(${150+105*v|0},${185+70*v|0},255,${.07+.93*Math.pow(v,.8)})`)}
+  L(164,M,232,M,'#fff',2,5);L(224,M-7,232,M,'#fff',2,5);L(224,M+7,232,M,'#fff',2,5)},
+()=>{ // le bruit disparaît
+  for(let y=6;y<152;y+=4)for(let x=4;x<399;x+=4){const u=(x-201)/190,v=(y-M)/68,r=u*u+v*v;if(r>1)continue;
+    let k=.30+(r>.86?.62:0);for(const [a,b,c,d,e] of [[-.42,0,.22,.5,-.22],[.42,0,.22,.5,-.22],[0,.45,.1,.24,.6],[0,-.25,.13,.28,.35]]){if(((u-a)/c)**2+((v-b)/d)**2<1)k+=e}
+    const s=Math.max(0,1-x/250);k+=(rnd()-.5)*1.5*s;k=Math.max(0,Math.min(1,k));Q(x,y,4.1,4.1,`rgba(${120+135*k|0},${165+90*k|0},255,${.10+.90*k})`)}},
+()=>{ // faisceau étroit ou large sur le cœur
+  const heart=(x,s)=>{g.beginPath();g.moveTo(x,M+42*s);g.bezierCurveTo(x-62*s,M-2*s,x-38*s,M-50*s,x,M-20*s);g.bezierCurveTo(x+38*s,M-50*s,x+62*s,M-2*s,x,M+42*s)};
+  for(const [x,w] of [[92,26],[300,128]]){heart(x,1.12);g.fillStyle='rgba(130,165,255,.28)';g.fill();
+    g.save();g.beginPath();g.rect(x-w/2,0,w,H);g.clip();const f=g.createLinearGradient(0,0,0,H);f.addColorStop(0,'rgba(200,220,255,.62)');f.addColorStop(1,'rgba(200,220,255,.10)');g.fillStyle=f;g.fillRect(x-w/2,0,w,H);
+    heart(x,1.12);g.fillStyle='#fff';g.fill();g.restore();
+    L(x-w/2,2,x-w/2,H-2,'#fff',1.5,4);L(x+w/2,2,x+w/2,H-2,'#fff',1.5,4)}},
+()=>{ // en développement, puis autorisé aux USA et en Europe
+  g.setLineDash([7,7]);g.strokeStyle='#fff';g.lineWidth=2.5;g.beginPath();g.arc(56,M,34,0,7);g.stroke();
+  g.beginPath();g.moveTo(96,M);g.bezierCurveTo(180,M,190,42,274,42);g.moveTo(96,M);g.bezierCurveTo(180,M,190,116,274,116);g.stroke();g.setLineDash([]);
+  for(const y of [42,116]){D(312,y,31,'#fff',14);g.strokeStyle='#00126E';g.lineWidth=5;g.lineCap='round';g.lineJoin='round';g.beginPath();g.moveTo(299,y+1);g.lineTo(308,y+11);g.lineTo(326,y-10);g.stroke();g.lineCap='butt'}}];
+T.forEach((f,i)=>{g.save();g.translate((i%4)*430,(i/4|0)*180);g.beginPath();g.rect(0,0,W,H);g.clip();f();g.restore()});
+"""
 
 
-def s_lexicon(prs, work, ims):
-    x, y, w, h = rect = fit(ims[1], (.5, 2.75, 3.95, 3.3))
-    bg = render(work, "lexicon", page(studio(400, 640, .72) + shadow(rect)))
+def drawings(work):
+    html = (f'<!doctype html><html><body style="margin:0"><canvas id="c" width="3840" height="2160" '
+            f'style="width:1920px;height:1080px"></canvas><script>{JS}{DRAW}</script></body></html>')
+    sheet = Image.open(render(work, "draw", html, clear_bg=True))
+    out = []
+    for i in range(8):
+        x, y = (i % 4) * 860, (i // 4) * 360
+        out.append(work / f"draw{i}.png")
+        sheet.crop((x, y, x + 806, y + 316)).save(out[-1])
+    return out
+
+
+LEXICON = [[t, "La définition en une ou deux phrases simples."] for t in (
+    "Comptage photonique", "Spectral", "Spectral à chaque examen", "kV-switching",
+    "Ultra-haute résolution", "Reconstruction par IA", "Couverture", "Autorisations")]
+
+
+def s_lexicon(prs, work, _, content):
+    """Huit notions, huit dessins : l'image explique, le texte confirme."""
+    dw, dh, gap = 2.8, 1.098, (CW - 4 * 2.8) / 3
+    ys = (1.95, 4.4)
+    band = "".join(light(960, (y + dh / 2) * PX, 2100, 210, "#1a4fe0", 60, .55) for y in ys)
+    bg = render(work, "lexicon", page(band))
     P = Page(prs, 5, "RSNA – Petit lexique", bg_to_jpeg(bg, work / "lexicon.jpg"), "Petit lexique pour parler CT",
-             "Huit mots suffisent pour suivre la conversation.")
-    cw, xs = 3.6, (5.2, SW - MX - 3.6)
-    for i, (a, b) in enumerate(LEXICON):
-        cx, cy = xs[i // 4], 1.98 + (i % 4) * 1.24
-        P.line(cx, cy, cw)
-        P.t(f"Mot {i + 1}", cx, cy + .12, cw, .3, 17, INK, a, True)
-        P.t(f"Mot {i + 1} – Définition", cx, cy + .45, cw, .66, 13, BODY, b)
-    s = P.slide("Définitions génériques proposées comme base : à relire et valider avant diffusion. "
-                "Les repères sur la machine situent les pièces dont on parle.")
-    f = work / "p2.png"
-    ims[1].save(f)
-    picture_behind(s, f, rect, "Photo produit", "Scanner Philips : statif, tunnel et table")
-    # repères : (libellé, point visé en fraction de la photo, position du texte)
-    for lab, fx, fy, ty, up in [("Statif", .86, .02, y - .42, True), ("Tunnel", .655, .22, y - .42, True), ("Table", .13, .50, y + .20 * h, True)]:
-        px_, py_ = x + fx * w, y + fy * h
-        a, b = (ty + .24, py_) if up else (py_, ty)
-        c = hairline(s, px_, a, .001, name=f"Repère {lab}", alpha=.9)
-        c.width, c.height = 0, Inches(b - a)
-        tb = s.shapes.add_textbox(Inches(px_ - .5), Inches(ty), Inches(1), Inches(.22))
-        tb.name = f"Repère {lab} – texte"
-        tf = tb.text_frame
-        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
-        p = tf.paragraphs[0]
-        p.alignment = 2
-        q = p.add_run()
-        q.text, q.font.size = lab, Pt(13)
-        q.font.color.rgb = RGBColor.from_string(INK)
+             "Les termes techniques du RSNA expliqués simplement")
+    for i, (a, b) in enumerate(content.get("lexicon", LEXICON)):
+        x, y = MX + (i % 4) * (dw + gap), ys[i // 4]
+        P.t(f"Mot {i + 1}", x, y + dh + .12, dw + .1, .3, 16, INK, a, True)
+        P.t(f"Mot {i + 1} – Définition", x, y + dh + .44, dw + .1, .66, 13, BODY, b)
+    s = P.slide("Chaque dessin montre l'idée du mot. Si vous changez un mot, changez aussi son dessin "
+                "(clic droit > Changer l'image) ou déplacez-les ensemble.")
+    for i, f in enumerate(drawings(work)):
+        picture_behind(s, f, (MX + (i % 4) * (dw + gap), ys[i // 4], dw, dh), f"Dessin {i + 1}", f"Illustration de la notion {i + 1}")
 
 
-def build(photos, out, font):
+def build(photos, out, font, content):
     ims = [load_product(photos / f"produit{i}.png") for i in (1, 2, 3)]
     ims = [im.crop(im.getchannel("A").point(lambda v: 255 * (v > 90)).getbbox()) for im in ims]
     prs = Presentation()
@@ -505,7 +544,7 @@ def build(photos, out, font):
     sp(m, 901, "Logo (remplacer par le logo officiel)", SW - MX - 2, FOOT_Y + .02, 2, .24, 12, INK, True, prompt="PHILIPS", algn="r")
     with tempfile.TemporaryDirectory() as d:
         for f in (s_agenda, s_glance, s_trends, s_rivals, s_answers, s_lexicon):
-            f(prs, Path(d), ims)
+            f(prs, Path(d), ims, content)
         for lay in list(prs.slide_layouts)[6:]:
             prs.slide_layouts.remove(lay)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -518,5 +557,7 @@ if __name__ == "__main__":
     ap.add_argument("--photos", default=str(ROOT / "livrables/photos"))
     ap.add_argument("--out", default=str(ROOT / "livrables/RSNA_2026_Deck_Template.pptx"))
     ap.add_argument("--font", default="Neue Frutiger World")
+    ap.add_argument("--content", default=str(ROOT / "livrables/rsna_contenu.json"))
     a = ap.parse_args()
-    print(build(Path(a.photos), Path(a.out), a.font))
+    c = Path(a.content)                          # textes réels : fichier local, jamais versionné
+    print(build(Path(a.photos), Path(a.out), a.font, json.loads(c.read_text()) if c.exists() else {}))
